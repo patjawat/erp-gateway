@@ -13,7 +13,7 @@ import (
 type RuntimeSettings struct {
 	PublicURL            string   `json:"public_url"`
 	TrustedProxyCIDRs    []string `json:"trusted_proxy_cidrs"`
-	ApprovedUpstreams    []string `json:"approved_upstreams"`
+	ApprovedUpstreams    []string `json:"approved_upstreams,omitempty"` // Deprecated, accepted from old clients without changing destination authority.
 	PrivateUpstreamCIDRs []string `json:"private_upstream_cidrs"`
 }
 
@@ -30,6 +30,7 @@ func (s *Server) adminSettings(w http.ResponseWriter, r *http.Request) {
 		unavailable(w)
 		return
 	}
+	settings.ApprovedUpstreams = nil
 	message := "ใช้ HTTPS เดิม การแก้ไขไม่เปลี่ยนรหัสผ่าน key หรือใบรับรอง และต้องเข้าสู่ระบบใหม่หลังบันทึก"
 	if s.config.WebPolicy.IsLANHTTPURL(s.config.PublicURL) {
 		message = "ใช้ HTTP เฉพาะ LAN ที่อนุญาต ข้อมูลระหว่างทางไม่เข้ารหัส ต้องเข้าสู่ระบบใหม่หลังบันทึก"
@@ -64,38 +65,17 @@ func (s *Server) adminApplySettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "INVALID_SETTINGS", "ค่าที่ตั้งมีขนาดเกินขอบเขต กรุณาลดจำนวนปลายทางหรือเครือข่าย")
 		return
 	}
-	policy, err := newUpstreamPolicy(input.ApprovedUpstreams, input.PrivateUpstreamCIDRs, false)
+	policy, err := newUpstreamPolicy(nil, input.PrivateUpstreamCIDRs, false)
 	if err != nil {
-		fail(w, 400, "INVALID_SETTINGS", "รายการปลายทางหรือเครือข่ายไม่ถูกต้อง ใช้รหัส 5 หลัก=https://ปลายทาง และ CIDR ที่จำเป็น")
+		fail(w, 400, "INVALID_SETTINGS", "เครือข่ายไม่ถูกต้อง กรุณาตรวจ CIDR ที่จำเป็น")
 		return
 	}
 	if !s.beginManagement(w) {
 		return
 	}
 	defer s.management.mu.Unlock()
-	rows, err := s.config.Store.db.QueryContext(r.Context(), "SELECT "+hospitalColumns+" FROM hospitals WHERE enabled=1 AND approval_status='approved'")
-	if err != nil {
-		unavailable(w)
-		return
-	}
 	activeSites := 0
-	for rows.Next() {
-		h, e := scanHospital(rows)
-		if e != nil {
-			rows.Close()
-			unavailable(w)
-			return
-		}
-		activeSites++
-		if _, e = policy.approvedURL(h.Code, h.APIURL); e != nil {
-			rows.Close()
-			fail(w, 409, "ACTIVE_DESTINATION_REQUIRED", "รายการใหม่ตัดปลายทางของหน่วยงานที่เปิดใช้งานอยู่ พักหน่วยงานนั้นหรือคงปลายทางเดิมก่อนบันทึก")
-			return
-		}
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
+	if err = s.config.Store.db.QueryRowContext(r.Context(), "SELECT count(*) FROM hospitals WHERE enabled=1 AND approval_status='approved'").Scan(&activeSites); err != nil {
 		unavailable(w)
 		return
 	}
@@ -108,6 +88,7 @@ func (s *Server) adminApplySettings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	input.ApprovedUpstreams = nil
 	if err = s.config.ApplySettings(r.Context(), input); err != nil {
 		fail(w, 400, "SETTINGS_REJECTED", err.Error())
 		return

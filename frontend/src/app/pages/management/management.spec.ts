@@ -12,7 +12,6 @@ const saved: SettingsResponse = {
   message: "",
   settings: {
     public_url: "https://gateway.example.org",
-    approved_upstreams: ["12345=https://hospital.example.org"],
     private_upstream_cidrs: ["10.0.0.0/8"],
     trusted_proxy_cidrs: ["172.20.0.0/24"],
   },
@@ -63,7 +62,7 @@ describe("management workflows", () => {
       "settings",
       expect.objectContaining({
         public_url: "https://next.example.org",
-        approved_upstreams: saved.settings!.approved_upstreams,
+        private_upstream_cidrs: saved.settings!.private_upstream_cidrs,
       }),
     );
     expect(api.expire).toHaveBeenCalledOnce();
@@ -177,11 +176,10 @@ describe("management workflows", () => {
         ...saved.settings!,
         trusted_proxy_cidrs: null as unknown as string[],
         private_upstream_cidrs: null as unknown as string[],
-        approved_upstreams: null as unknown as string[],
       },
     });
     settings.open("settings");
-    expect(settings.draft.approved_upstreams).toBe("");
+    expect(settings.draft.trusted_proxy_cidrs).toBe("");
     expect(settings.changes()).toEqual([]);
   });
 

@@ -66,7 +66,7 @@ ssh -L 18080:127.0.0.1:8080 administrator@gateway-server
 
 แล้วเปิด `http://localhost:18080/setup/` ใช้ setup code อายุ 10 นาที ใช้ครั้งเดียว ไม่ใส่ code ใน URL, `.env` หรือ logs การขอ code ใหม่ทำจากเครื่องที่มีสิทธิ์ Docker เท่านั้น
 
-หน้าแบบ C นำทางตั้งบัญชีผู้ดูแล, public HTTPS URL เดิม, allowlist/เครือข่าย Hospital, client mTLS และตรวจความพร้อม ระบบใหม่สร้าง encryption key สุ่มครั้งเดียวใน `gateway-config` และเก็บ password verifier แทนรหัสผ่านจริง หลัง activate เข้า Admin ผ่าน HTTPS URL ที่ตั้งไว้ เพราะ cookie เป็น Secure
+หน้าแบบ C นำทางตั้งบัญชีผู้ดูแล, public HTTPS URL เดิม, client mTLS และตรวจความพร้อม ระบบใหม่สร้าง encryption key สุ่มครั้งเดียวใน `gateway-config` และเก็บ password verifier แทนรหัสผ่านจริง หลัง activate เข้า Admin ผ่าน HTTPS URL ที่ตั้งไว้ เพราะ cookie เป็น Secure ตั้ง URL และ Gateway key ที่ทะเบียนหน่วยงานครั้งเดียว แล้วทดสอบก่อนอนุมัติ ไม่ต้องใส่รายการ URL กลางใน Setup หรือ Settings
 
 หากจะใช้ HTTPS proxy ตั้งแต่หน้า setup ให้ตั้ง `GATEWAY_SETUP_PUBLIC_URL` และ `GATEWAY_TRUSTED_PROXY_CIDRS` เป็น proxy จริงก่อนเริ่ม ดู `WEB_SETUP.md` ค่า bind เริ่มต้นยังเป็น `127.0.0.1`; เปลี่ยน bind แล้วไม่ได้เปิด public HTTP setup และไม่ต้องเปลี่ยน HTTPS certificate ของโดเมน Gateway
 

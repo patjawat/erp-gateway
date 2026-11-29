@@ -142,10 +142,12 @@ func (s *Server) hospitalInput(w http.ResponseWriter, r *http.Request, creating 
 		fail(w, 400, "INVALID_REQUEST", "ตรวจสอบรหัสสถานพยาบาล 5 หลัก ชื่อ และ Gateway key อย่างน้อย 32 ตัวอักษร")
 		return in, false
 	}
-	if _, err := s.egress.approvedURL(in.Code, in.APIURL); err != nil {
-		fail(w, 400, "INVALID_API_URL", "ปลายทาง API ต้องตรงกับปลายทางที่อนุญาตสำหรับโรงพยาบาลนี้")
+	parsed, err := parseUpstreamURL(in.APIURL, s.config.AllowHTTPUpstream)
+	if err != nil {
+		fail(w, 400, "INVALID_API_URL", "ปลายทาง API ต้องเป็นที่อยู่ HTTPS ที่ถูกต้อง")
 		return in, false
 	}
+	in.APIURL = parsed.String()
 	return in, true
 }
 func (s *Server) adminAddHospital(w http.ResponseWriter, r *http.Request) {
@@ -225,14 +227,31 @@ func (s *Server) adminUpdateHospital(w http.ResponseWriter, r *http.Request) {
 			unavailable(w)
 			return
 		}
+	} else if _, err = s.config.Store.verifyDestinationProof(h); err != nil {
+		fail(w, 409, "DESTINATION_KEY_REQUIRED", "ข้อมูลปลายทางเดิมยังยืนยันไม่ได้ กรุณาตรวจ URL และใส่ Gateway key ที่เชื่อถือใหม่")
+		return
 	}
-	reset := ""
 	reason := "usage dates changed"
+	updated := h
+	updated.Name, updated.Province, updated.APIURL, updated.key = in.Name, in.Province, in.APIURL, key
+	updated.StartDate, updated.ExpiryDate = startDate, expiryDate
 	if configurationChanged {
-		reset = ",approval_status='pending',enabled=0,connection_status='unknown',checked_at=NULL"
+		updated.ApprovalStatus, updated.Enabled, updated.ConnectionStatus, updated.CheckedAt = "pending", false, "unknown", nil
 		reason = "configuration changed; approval reset"
 	}
-	_, err = tx.ExecContext(r.Context(), "UPDATE hospitals SET name=?,province=?,api_url=?,gateway_key=?,start_date=?,expiry_date=?"+reset+" WHERE id=?", in.Name, in.Province, in.APIURL, key, startDate, expiryDate, h.ID)
+	proof, err := s.config.Store.sealDestinationProof(updated)
+	if err != nil {
+		unavailable(w)
+		return
+	}
+	result, err := tx.ExecContext(r.Context(), "UPDATE hospitals SET name=?,province=?,api_url=?,gateway_key=?,start_date=?,expiry_date=?,approval_status=?,enabled=?,connection_status=?,checked_at=?,destination_proof=? WHERE id=? AND destination_proof IS ? AND api_url=? AND gateway_key=? AND name=? AND province=?", in.Name, in.Province, in.APIURL, key, startDate, expiryDate, updated.ApprovalStatus, updated.Enabled, updated.ConnectionStatus, updated.CheckedAt, proof, h.ID, h.destinationProof, h.APIURL, h.key, h.Name, h.Province)
+	if err == nil {
+		var count int64
+		count, err = result.RowsAffected()
+		if err == nil && count != 1 {
+			err = errConfigChanged
+		}
+	}
 	if err == nil && configurationChanged {
 		_, err = tx.ExecContext(r.Context(), "UPDATE sessions SET revoked=1,erp_token=X'' WHERE hospital_id=?", h.ID)
 	}
@@ -272,14 +291,8 @@ func (s *Server) adminAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := r.PathValue("action")
-	if action == "approve" || action == "enable" {
-		if _, err := s.egress.approvedURL(h.Code, h.APIURL); err != nil {
-			fail(w, 409, "DESTINATION_NOT_APPROVED", "ปลายทางของหน่วยงานยังไม่อยู่ในรายการที่อนุญาต เพิ่มปลายทางในตั้งค่าก่อนเปิดใช้งาน")
-			return
-		}
-	}
 	if action == "test" {
-		resp, callErr := s.upstream(r.Context(), h, "GET", "/api/status", "", nil)
+		resp, callErr := s.probeHospitalStatus(r.Context(), h)
 		online := false
 		backendPath := ""
 		if callErr == nil {

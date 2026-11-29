@@ -197,7 +197,9 @@ INSERT INTO hospitals VALUES ('legacy-id','11447','Legacy Hospital','Test','http
 		if err != nil {
 			t.Fatalf("migration pass %d: %v", pass, err)
 		}
-		h, err := store.hospital(context.Background(), "id", "legacy-id")
+		// Metadata migration precedes destination reconciliation, which requires
+		// the trusted legacy runtime configuration and is deliberately not done by OpenStore.
+		h, err := scanLegacyHospital(store.db.QueryRowContext(context.Background(), "SELECT "+legacyHospitalColumns+" FROM hospitals WHERE id=?", "legacy-id"))
 		if err != nil || h.Code != "11447" || h.Name != "Legacy Hospital" || h.StartDate != "" || h.ExpiryDate != "" || !h.Enabled || h.ApprovalStatus != "approved" || h.ConnectionStatus != "online" || h.CheckedAt == nil || *h.CheckedAt != 12345 || !bytes.Equal(h.key, []byte{1, 2, 3}) {
 			store.Close()
 			t.Fatalf("legacy hospital changed on pass %d: %+v, error %v", pass, h, err)

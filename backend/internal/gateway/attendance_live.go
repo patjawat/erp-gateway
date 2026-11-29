@@ -171,7 +171,7 @@ func attendanceMultipart(w http.ResponseWriter, r *http.Request) ([]byte, string
 }
 
 func (s *Server) attendanceUploadUpstream(r *http.Request, h Hospital, token string, body []byte, contentType string) (*http.Response, error) {
-	base, err := s.validURL(h.APIURL)
+	h, base, err := s.destinationFor(r.Context(), h, false)
 	if err != nil {
 		return nil, err
 	}

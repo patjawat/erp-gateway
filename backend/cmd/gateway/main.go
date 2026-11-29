@@ -178,7 +178,7 @@ func main() {
 			certPEM, certErr := os.ReadFile(cfg.ClientCertFile)
 			keyPEM, keyErr := os.ReadFile(cfg.ClientKeyFile)
 			_, identityErr := bootstrap.ValidateIdentity(certPEM, keyPEM)
-			configured = policyErr == nil && urlErr == nil && certErr == nil && keyErr == nil && identityErr == nil && gateway.ValidateUpstreamPolicy(cfg.ApprovedUpstreams, cfg.PrivateUpstreamCIDRs) == nil
+			configured = policyErr == nil && urlErr == nil && certErr == nil && keyErr == nil && identityErr == nil && gateway.ValidateUpstreamPolicy(nil, cfg.PrivateUpstreamCIDRs) == nil
 		}
 		if err := setupCodeAllowed(setupEnabled, configured); err != nil {
 			log.Fatal(err)
@@ -227,7 +227,7 @@ func main() {
 				return bootstrap.Runtime{}, err
 			}
 		}
-		if err = gateway.ValidateUpstreamPolicy(c.ApprovedUpstreams, c.PrivateUpstreamCIDRs); err != nil {
+		if err = gateway.ValidateUpstreamPolicy(nil, c.PrivateUpstreamCIDRs); err != nil {
 			return bootstrap.Runtime{}, err
 		}
 		store, err := gateway.OpenStore(databasePath, key)
@@ -324,7 +324,7 @@ func main() {
 			log.Print("legacy encryption key is invalid; local recovery is available and no replacement key was generated")
 		}
 	}
-	manager, err = bootstrap.New(bootstrap.Options{Directory: configDir, DatabasePath: databasePath, PublicSetupURL: os.Getenv("GATEWAY_SETUP_PUBLIC_URL"), WebPolicy: webPolicy, SetupEnabled: setupEnabled, TrustedProxyCIDRs: entries("GATEWAY_TRUSTED_PROXY_CIDRS"), LocalSetupCIDRs: entries("GATEWAY_SETUP_LOCAL_PROXY_CIDRS"), Build: build, ValidatePolicy: gateway.ValidateUpstreamPolicy, Assets: admin.LegacyHandler(), Legacy: legacy, IntegrationFiles: map[string]string{"fcm.json": os.Getenv("FCM_CREDENTIALS_FILE")}})
+	manager, err = bootstrap.New(bootstrap.Options{Directory: configDir, DatabasePath: databasePath, PublicSetupURL: os.Getenv("GATEWAY_SETUP_PUBLIC_URL"), WebPolicy: webPolicy, SetupEnabled: setupEnabled, TrustedProxyCIDRs: entries("GATEWAY_TRUSTED_PROXY_CIDRS"), PrivateUpstreamCIDRs: entries("GATEWAY_PRIVATE_UPSTREAM_CIDRS"), LegacyApprovedUpstreams: entries("GATEWAY_APPROVED_UPSTREAMS"), LocalSetupCIDRs: entries("GATEWAY_SETUP_LOCAL_PROXY_CIDRS"), Build: build, ValidatePolicy: gateway.ValidateUpstreamPolicy, PrepareDestinationDatabase: gateway.PrepareDestinationDatabase, Assets: admin.LegacyHandler(), Legacy: legacy, IntegrationFiles: map[string]string{"fcm.json": os.Getenv("FCM_CREDENTIALS_FILE")}})
 	if err != nil {
 		if legacy != nil && legacy.Close != nil {
 			legacy.Close()

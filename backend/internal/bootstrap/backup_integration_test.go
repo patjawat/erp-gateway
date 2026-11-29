@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"erp-platform/gateway/internal/contracts"
 	"erp-platform/gateway/internal/gateway"
 )
 
@@ -63,7 +64,7 @@ func newBackupIntegrationManager(t *testing.T, erp *httptest.Server, active bool
 		return Runtime{Handler: app.Handler(), Close: func() { store.Close() }}, nil
 	}
 	var e error
-	m, e = New(Options{Directory: filepath.Join(root, "config"), DatabasePath: filepath.Join(root, "gateway.db"), Build: build, BackupBinary: tool, ValidatePolicy: gateway.ValidateUpstreamPolicy})
+	m, e = New(Options{Directory: filepath.Join(root, "config"), DatabasePath: filepath.Join(root, "gateway.db"), Build: build, BackupBinary: tool, ValidatePolicy: gateway.ValidateUpstreamPolicy, PrepareDestinationDatabase: gateway.PrepareDestinationDatabase})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -85,6 +86,25 @@ func newBackupIntegrationManager(t *testing.T, erp *httptest.Server, active bool
 }
 func seedBackupSession(t *testing.T, m *Manager, erpURL string) string {
 	t.Helper()
+	cookie, csrf := backupAdmin(t, m)
+	w := callBackupJSON(t, m, http.MethodPost, "/admin/api/hospitals", map[string]any{"code": "01447", "name": "Hospital", "province": "Bangkok", "api_url": erpURL, "gateway_key": strings.Repeat("k", 32)}, cookie, csrf)
+	if w.Code != http.StatusOK {
+		t.Fatal("register fixture hospital", w.Code, w.Body.String())
+	}
+	var created struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil || created.Data.ID == "" {
+		t.Fatal("fixture hospital identity missing", err)
+	}
+	for _, action := range []string{"test", "approve"} {
+		w := callBackupJSON(t, m, http.MethodPost, "/admin/api/hospitals/"+created.Data.ID+"/"+action, map[string]any{}, cookie, csrf)
+		if w.Code != http.StatusOK {
+			t.Fatal("fixture hospital workflow", action, w.Code, w.Body.String())
+		}
+	}
 	db, e := sql.Open("sqlite", m.options.DatabasePath)
 	if e != nil {
 		t.Fatal(e)
@@ -97,14 +117,10 @@ func seedBackupSession(t *testing.T, m *Manager, erpURL string) string {
 		rand.Read(nonce)
 		return aead.Seal(nonce, nonce, []byte(value), []byte(purpose))
 	}
-	_, e = db.Exec("INSERT INTO hospitals(id,code,name,province,api_url,gateway_key,approval_status,enabled,connection_status,created_at) VALUES('site','01447','Hospital','Bangkok',?,?,'approved',1,'online',?)", erpURL, seal("hospital:site", "test-hospital-key"), time.Now().Unix())
-	if e != nil {
-		t.Fatal(e)
-	}
 	token := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
 	hash := sha256.Sum256([]byte(token))
 	hexHash := hex.EncodeToString(hash[:])
-	_, e = db.Exec("INSERT INTO sessions(token_hash,hospital_id,user_id,erp_token,expires_at) VALUES(?,'site','\"123\"',?,?)", hexHash, seal("session:site:"+hexHash, "test-upstream-token"), time.Now().Add(time.Hour).Unix())
+	_, e = db.Exec("INSERT INTO sessions(token_hash,hospital_id,user_id,erp_token,expires_at) VALUES(?,?, '\"123\"',?,?)", hexHash, created.Data.ID, seal("session:"+created.Data.ID+":"+hexHash, "test-upstream-token"), time.Now().Add(time.Hour).Unix())
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -113,6 +129,15 @@ func seedBackupSession(t *testing.T, m *Manager, erpURL string) string {
 func integrationERP(t *testing.T) *httptest.Server {
 	t.Helper()
 	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/status" {
+			if r.Header.Get("Authorization") != "" || len(r.TLS.PeerCertificates) == 0 || r.Header.Get("X-Gateway-Key") != strings.Repeat("k", 32) {
+				http.Error(w, "invalid status probe", http.StatusForbidden)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"hospital_code": "01447", "api_version": contracts.Version, "erp_reachable": true}})
+			return
+		}
 		if r.Header.Get("Authorization") != "Bearer test-upstream-token" || len(r.TLS.PeerCertificates) == 0 {
 			http.Error(w, "missing preserved TLS or token", 403)
 			return

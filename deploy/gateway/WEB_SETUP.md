@@ -8,10 +8,10 @@
 2. ในโฟลเดอร์ที่มี `docker-compose.yml` รัน `docker compose up -d`
 3. ใช้ `SETUP=true` ตามค่าเริ่มต้นของ root Compose เปิด `http://localhost:8080/setup/` หรือ `http://IP-เซิร์ฟเวอร์:8080/setup/` จาก LAN/VPN ไม่ต้องกรอก URL/CIDR/proxy ใน `.env` ก่อน
 4. รัน `docker compose exec gateway /usr/local/bin/gateway setup-code` เพื่ออ่านรหัสอายุ 10 นาที ใช้ครั้งเดียว ไม่ใส่รหัสใน URL หรือ logs
-5. ยืนยันรหัสในเว็บ ระบบจะเสนอ URL ที่ตรวจจากการเข้าครั้งนี้ให้ยืนยัน ตั้งบัญชีผู้ดูแล ปลายทาง Hospital API และ private destination network ที่จำเป็น
+5. ยืนยันรหัสในเว็บ ระบบจะเสนอ URL ที่ตรวจจากการเข้าครั้งนี้ให้ยืนยัน แล้วตั้งบัญชีผู้ดูแล ไม่ต้องกรอกปลายทาง Hospital API หรือเครือข่ายภายในที่อยู่หลัง reverse proxy ของหน่วยงานใน Setup
 6. สร้าง Gateway key/CSR ผ่านเว็บ เปิดคู่มือลงนาม เลือกอายุใบ client แล้วคัดลอกคำสั่งไปใช้บน Mac คำสั่งใช้ CSR ที่แสดงในเว็บ สร้างโฟลเดอร์ผลลัพธ์ใหม่ และลงนามพร้อมรวม chain ให้ครบถึง CA นำไฟล์ chain จากพาธที่ Terminal แสดงกลับเข้าเว็บ โดยเว้นช่อง Private key เดิมว่าง Private key ไม่ออกจาก Gateway หรือดาวน์โหลดเฉพาะ CSR เพื่อส่งให้ผู้ดูแล CA ภายนอกลงนาม ดู [ขั้นตอนครบชุด](GATEWAY_CLIENT_CA.md)
 7. หรือเลือกนำเข้า identity เดิม โดยกรอก client certificate chain และ private key เดิมเฉพาะครั้งย้ายระบบ ไม่สร้าง CA root ใน Gateway
-8. ตรวจผลก่อนเปิดใช้งาน ใบผ่านการตรวจไม่ได้แปลว่าตรวจ end-to-end กับทุก Hospital แล้ว หลังเปิดใช้ให้ทดสอบหน่วยงานนำร่องก่อนอนุมัติ
+8. ตรวจผลก่อนเปิดใช้งาน ใบผ่านการตรวจไม่ได้แปลว่าตรวจ end-to-end กับทุก Hospital แล้ว หลังเปิดใช้ให้เพิ่ม URL และ Gateway key ที่ทะเบียนหน่วยงาน กด **ทดสอบ** แล้วจึง **อนุมัติ** หน่วยงานนำร่อง โดยไม่ต้องใส่ URL ซ้ำใน Settings
 
 บัญชีผู้ดูแลเก็บเป็น PBKDF2-HMAC-SHA256 verifier ที่สุ่ม salt และใช้ 600,000 iterations ไม่เก็บรหัสผ่านจริงใน config โหมดปกติรองรับ HTTP บน localhost/IP ภายใน หรือ HTTPS ที่เตรียมไว้ Cookie ใช้ Secure ตาม URL ที่บันทึก และยังคง HttpOnly/SameSite/CSRF
 
@@ -61,7 +61,11 @@ CA เดิมแบบ `pathlen:0` ยังต้องเซ็น leaf จ�
 
 ## เปลี่ยนค่าผ่านเว็บหลังติดตั้ง
 
-หน้า Settings แก้ได้เฉพาะ Gateway URL ที่นโยบายอนุญาต, trusted proxy CIDRs, รายการปลายทาง Hospital API และ private destination CIDRs โดยใช้ authenticated Admin + CSRF การบันทึก validate และสร้าง runtime candidate ก่อนสลับอย่าง atomic ไม่เปลี่ยน admin verifier, encryption key, private key หรือ certificate identity หลังบันทึกต้องเข้าสู่ระบบใหม่เพราะ session ผู้ดูแลของ runtime เดิมสิ้นสุด
+หน้า Settings แก้ได้เฉพาะ Gateway URL ที่นโยบายอนุญาตและ trusted proxy CIDRs โดยใช้ authenticated Admin + CSRF การบันทึก validate และสร้าง runtime candidate ก่อนสลับอย่าง atomic ไม่เปลี่ยน admin verifier, encryption key, private key หรือ certificate identity หลังบันทึกต้องเข้าสู่ระบบใหม่เพราะ session ผู้ดูแลของ runtime เดิมสิ้นสุด
+
+ตั้ง URL และ Gateway key ของ Hospital API ที่ทะเบียนหน่วยงานครั้งเดียว แล้วใช้ **ทดสอบ → อนุมัติ** เดิม ผลทดสอบต้องสำเร็จภายใน 5 นาทีและตรงกับข้อมูลปัจจุบัน การเปลี่ยน URL หรือ Gateway key จะยกเลิกผลทดสอบ/อนุมัติและ Mobile sessions เดิม จึงต้องทดสอบก่อนอนุมัติใหม่ `approved_upstreams` ใน config/environment รุ่นเก่าเป็นข้อมูลเพื่อความเข้ากันได้ตอนอัปเกรดเท่านั้น ไม่เป็นรายการอนุญาตคู่ขนานและไม่ใช้เปลี่ยนสิทธิ์ปลายทางที่ยืนยันจากทะเบียนแล้ว
+
+หน้า Setup และ Settings ไม่แสดงช่องเครือข่ายภายในของปลายทาง การเชื่อมต่อผ่านโดเมน public/reverse proxy ไม่ต้องระบุ IP ภายในของ ERP นโยบาย private destination ที่บันทึกไว้จะยังคงเดิมเมื่อบันทึก Settings หรือกู้คืนผ่าน Setup โดยไม่ส่งค่านี้ การติดตั้งแบบเดิมที่จำเป็นต้องเชื่อม private IP โดยตรงยังใช้ `GATEWAY_PRIVATE_UPSTREAM_CIDRS` เดิมได้เมื่อยังไม่มี persisted config; ค่าใน persisted config มีลำดับก่อน environment และยังตรวจ IP ที่ Gateway เชื่อมต่อจริงเพื่อป้องกัน SSRF
 
 Trusted proxy ต้องเป็น CIDR แบบ canonical ที่แคบพอ: IPv4 `/16` ขึ้นไป หรือ IPv6 `/48` ขึ้นไป (ยกเว้น loopback ที่ระบุชัดเจน) แนะนำ `/32` หรือ `/128` ของ proxy จริง ไม่ใช้ `0.0.0.0/0` หรือเครือข่าย public กว้าง การตั้งค่านี้แยกจาก Docker ingress allowance ของหน้า setup
 

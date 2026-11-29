@@ -2,6 +2,7 @@ import { Component, OnDestroy, OnInit, inject, signal } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { GatewayApi } from "../../core/api.service";
 import { ModalComponent } from "../../core/modal.component";
+import { ErpApiConfigGuideComponent } from "./erp-api-config-guide.component";
 import {
   RuntimeSettings,
   SettingsResponse,
@@ -9,13 +10,11 @@ import {
   lines,
 } from "./management.models";
 
-type SettingsKey = keyof RuntimeSettings;
+type SettingsKey = Exclude<keyof RuntimeSettings, "private_upstream_cidrs">;
 type SettingsDraft = Record<SettingsKey, string>;
 
 const fields: { key: SettingsKey; label: string }[] = [
   { key: "public_url", label: "ที่อยู่ Gateway" },
-  { key: "approved_upstreams", label: "ปลายทาง API ที่อนุญาต" },
-  { key: "private_upstream_cidrs", label: "เครือข่ายภายในของปลายทาง" },
   { key: "trusted_proxy_cidrs", label: "เครือข่าย Reverse proxy ที่เชื่อถือ" },
 ];
 
@@ -49,7 +48,7 @@ function localHTTPHost(host: string, normalizedHost: string): boolean {
 @Component({
   selector: "gw-settings-page",
   standalone: true,
-  imports: [FormsModule, ModalComponent],
+  imports: [FormsModule, ModalComponent, ErpApiConfigGuideComponent],
   templateUrl: "./settings.page.html",
   styles: [
     `
@@ -138,8 +137,6 @@ export class SettingsPage implements OnInit, OnDestroy {
   private emptyDraft(): SettingsDraft {
     return {
       public_url: "",
-      approved_upstreams: "",
-      private_upstream_cidrs: "",
       trusted_proxy_cidrs: "",
     };
   }
@@ -205,10 +202,6 @@ export class SettingsPage implements OnInit, OnDestroy {
     this.reviewing.set(false);
     this.draft = {
       public_url: data.settings.public_url,
-      approved_upstreams: (data.settings.approved_upstreams || []).join("\n"),
-      private_upstream_cidrs: (data.settings.private_upstream_cidrs || []).join(
-        "\n",
-      ),
       trusted_proxy_cidrs: (data.settings.trusted_proxy_cidrs || []).join("\n"),
     };
     this.initialDraft = JSON.stringify(this.draft);
@@ -233,10 +226,10 @@ export class SettingsPage implements OnInit, OnDestroy {
   }
 
   payload(): RuntimeSettings {
+    const saved = this.data()?.settings;
     return {
       public_url: this.draft.public_url.trim(),
-      approved_upstreams: lines(this.draft.approved_upstreams),
-      private_upstream_cidrs: lines(this.draft.private_upstream_cidrs),
+      private_upstream_cidrs: saved ? saved.private_upstream_cidrs : [],
       trusted_proxy_cidrs: lines(this.draft.trusted_proxy_cidrs),
     };
   }

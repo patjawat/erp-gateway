@@ -128,7 +128,7 @@ func (s *Server) businessRateLimit(w http.ResponseWriter, r *http.Request, h Hos
 }
 
 func (s *Server) serveBusinessRelay(w http.ResponseWriter, r *http.Request, h Hospital, token, upstreamPath string) {
-	base, err := s.egress.approvedURL(h.Code, h.APIURL)
+	h, base, err := s.destinationFor(r.Context(), h, false)
 	if err != nil {
 		upstreamUnavailable(w)
 		return
@@ -184,6 +184,9 @@ func (s *Server) serveBusinessRelay(w http.ResponseWriter, r *http.Request, h Ho
 	}
 	if current.ID != h.ID || current.APIURL != h.APIURL || !bytes.Equal(current.key, h.key) || currentToken != token {
 		expired(w)
+		return
+	}
+	if !s.stillActive(w, r, h) {
 		return
 	}
 	for name, values := range relayHeaders(resp.Header) {

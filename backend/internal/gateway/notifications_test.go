@@ -23,6 +23,9 @@ func notifyGatewayFixture(t *testing.T) (*Store, []Hospital, []string) {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { store.Close() })
+	if e := store.migrateHospitalDestinations(ctx, nil); e != nil {
+		t.Fatal(e)
+	}
 	hospitals := []Hospital{}
 	sessions := []string{}
 	for _, code := range []string{"11447", "12448"} {
@@ -30,13 +33,7 @@ func notifyGatewayFixture(t *testing.T) (*Store, []Hospital, []string) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		if _, e = store.db.Exec("UPDATE hospitals SET enabled=1,approval_status='approved' WHERE id=?", h.ID); e != nil {
-			t.Fatal(e)
-		}
-		h, e = store.hospital(ctx, "id", h.ID)
-		if e != nil {
-			t.Fatal(e)
-		}
+		h = approveHospitalFixture(t, store, h)
 		session, e := store.createSession(ctx, h, contracts.Token{UserID: json.RawMessage(`42`), AccessToken: "local-test-token", ExpiresAt: time.Now().Add(time.Hour).Unix()})
 		if e != nil {
 			t.Fatal(e)

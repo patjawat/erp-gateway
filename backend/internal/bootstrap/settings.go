@@ -18,14 +18,14 @@ import (
 type PublicSettings struct {
 	PublicURL            string   `json:"public_url"`
 	TrustedProxyCIDRs    []string `json:"trusted_proxy_cidrs"`
-	ApprovedUpstreams    []string `json:"approved_upstreams"`
+	ApprovedUpstreams    []string `json:"approved_upstreams,omitempty"` // Deprecated decode-only compatibility input.
 	PrivateUpstreamCIDRs []string `json:"private_upstream_cidrs"`
 }
 
 func cloneStrings(values []string) []string { return append([]string{}, values...) }
 
 func publicSettings(c RuntimeConfig) PublicSettings {
-	return PublicSettings{PublicURL: c.PublicURL, TrustedProxyCIDRs: cloneStrings(c.TrustedProxyCIDRs), ApprovedUpstreams: cloneStrings(c.ApprovedUpstreams), PrivateUpstreamCIDRs: cloneStrings(c.PrivateUpstreamCIDRs)}
+	return PublicSettings{PublicURL: c.PublicURL, TrustedProxyCIDRs: cloneStrings(c.TrustedProxyCIDRs), PrivateUpstreamCIDRs: cloneStrings(c.PrivateUpstreamCIDRs)}
 }
 
 func validatePublicSettings(in PublicSettings, validatePolicy func([]string, []string) error) error {
@@ -64,7 +64,7 @@ func validatePublicSettingsWithPolicy(in PublicSettings, validatePolicy func([]s
 	if validatePolicy == nil {
 		return errors.New("network policy validator is unavailable")
 	}
-	return validatePolicy(in.ApprovedUpstreams, in.PrivateUpstreamCIDRs)
+	return validatePolicy(nil, in.PrivateUpstreamCIDRs)
 }
 
 // currentLocked refuses out-of-band edits rather than silently overwriting them.
@@ -126,7 +126,7 @@ func (m *Manager) ApplySettings(ctx context.Context, in PublicSettings) error {
 	defer unlock()
 	cfg.PublicURL = in.PublicURL
 	cfg.TrustedProxyCIDRs = cloneStrings(in.TrustedProxyCIDRs)
-	cfg.ApprovedUpstreams = cloneStrings(in.ApprovedUpstreams)
+	// Keep deprecated migration evidence, but never change it from a Settings form.
 	cfg.PrivateUpstreamCIDRs = cloneStrings(in.PrivateUpstreamCIDRs)
 	if err = m.validateStored(cfg, key); err != nil {
 		return err

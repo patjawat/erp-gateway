@@ -126,7 +126,7 @@ func realBackupManager(t *testing.T, active bool) *Manager {
 		var once sync.Once
 		return Runtime{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }), Close: func() { once.Do(func() { _ = store.Close() }) }}, nil
 	}
-	m, err := New(Options{Directory: filepath.Join(dir, "config"), DatabasePath: database, Build: build, BackupBinary: binary})
+	m, err := New(Options{Directory: filepath.Join(dir, "config"), DatabasePath: database, Build: build, BackupBinary: binary, PrepareDestinationDatabase: gateway.PrepareDestinationDatabase})
 	if err != nil {
 		t.Fatal(err)
 	}

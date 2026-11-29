@@ -33,20 +33,21 @@ import (
 const passwordIterations = 600000
 
 type RuntimeConfig struct {
-	Version              int                    `json:"version"`
-	AdminUsername        string                 `json:"admin_username"`
-	PasswordSalt         string                 `json:"password_salt"`
-	PasswordHash         string                 `json:"password_hash"`
-	PasswordIterations   int                    `json:"password_iterations"`
-	PublicURL            string                 `json:"public_url"`
-	WebAccess            *webtransport.Settings `json:"web_access,omitempty"`
-	TrustedProxyCIDRs    []string               `json:"trusted_proxy_cidrs"`
-	ApprovedUpstreams    []string               `json:"approved_upstreams"`
-	PrivateUpstreamCIDRs []string               `json:"private_upstream_cidrs"`
-	ClientCertFile       string                 `json:"client_cert_file"`
-	ClientKeyFile        string                 `json:"client_key_file"`
-	HospitalCAFile       string                 `json:"hospital_ca_file,omitempty"`
-	ManagedFCM           *bool                  `json:"managed_fcm,omitempty"`
+	Version            int                    `json:"version"`
+	AdminUsername      string                 `json:"admin_username"`
+	PasswordSalt       string                 `json:"password_salt"`
+	PasswordHash       string                 `json:"password_hash"`
+	PasswordIterations int                    `json:"password_iterations"`
+	PublicURL          string                 `json:"public_url"`
+	WebAccess          *webtransport.Settings `json:"web_access,omitempty"`
+	TrustedProxyCIDRs  []string               `json:"trusted_proxy_cidrs"`
+	// Deprecated: retained only to reconcile databases/archives predating destination proofs.
+	ApprovedUpstreams    []string `json:"approved_upstreams,omitempty"`
+	PrivateUpstreamCIDRs []string `json:"private_upstream_cidrs"`
+	ClientCertFile       string   `json:"client_cert_file"`
+	ClientKeyFile        string   `json:"client_key_file"`
+	HospitalCAFile       string   `json:"hospital_ca_file,omitempty"`
+	ManagedFCM           *bool    `json:"managed_fcm,omitempty"`
 }
 
 // ManagementPolicy resolves durable policy before environment defaults. Archives
@@ -63,7 +64,7 @@ type Input struct {
 	AdminPassword        string   `json:"admin_password"`
 	PublicURL            string   `json:"public_url"`
 	TrustedProxyCIDRs    []string `json:"trusted_proxy_cidrs"`
-	ApprovedUpstreams    []string `json:"approved_upstreams"`
+	ApprovedUpstreams    []string `json:"approved_upstreams,omitempty"` // Deprecated decode-only compatibility input.
 	PrivateUpstreamCIDRs []string `json:"private_upstream_cidrs"`
 	ClientCertificatePEM string   `json:"client_certificate_pem"`
 	ClientPrivateKeyPEM  string   `json:"client_private_key_pem"`
@@ -107,6 +108,9 @@ func LoadRuntime(dir string) (RuntimeConfig, []byte, error) {
 	}
 	if len(body) > 1<<20 || json.Unmarshal(body, &c) != nil || c.Version != 1 || c.AdminUsername == "" || c.PasswordIterations != passwordIterations {
 		return c, nil, errors.New("invalid persistent Gateway configuration")
+	}
+	if err := validateDeprecatedDestinations(c.ApprovedUpstreams); err != nil {
+		return c, nil, err
 	}
 	key, err := readEncryptionKey(dir)
 	if err != nil {
@@ -176,6 +180,9 @@ func validateInputWithPolicy(in Input, policy webtransport.Policy) error {
 	}
 	if len(in.TrustedProxyCIDRs) > 32 || len(in.ApprovedUpstreams) > 10000 || len(in.PrivateUpstreamCIDRs) > 128 {
 		return errors.New("จำนวนการตั้งค่าเครือข่ายเกินขอบเขต")
+	}
+	if err := validateDeprecatedDestinations(in.ApprovedUpstreams); err != nil {
+		return err
 	}
 	for _, value := range in.TrustedProxyCIDRs {
 		ip, network, err := net.ParseCIDR(value)
@@ -436,4 +443,90 @@ func readBounded(name string, max int64) ([]byte, error) {
 		return nil, fmt.Errorf("invalid file %s", filepath.Base(name))
 	}
 	return os.ReadFile(name)
+}
+
+// setupPrivatePolicy preserves only validated public egress policy during setup
+// recovery. It does not accept saved identity paths, credentials or trust material.
+func setupPrivatePolicy(directory string, defaults []string, validate func([]string, []string) error) ([]string, error) {
+	body, err := readBounded(filepath.Join(directory, "runtime.json"), 1<<20)
+	if errors.Is(err, os.ErrNotExist) {
+		if err := validateSetupNetworkPolicy(nil, defaults, validate); err != nil {
+			return nil, err
+		}
+		return cloneStrings(defaults), nil
+	}
+	if err != nil {
+		return nil, errors.New("cannot read existing setup network policy")
+	}
+	var cfg RuntimeConfig
+	if json.Unmarshal(body, &cfg) != nil || cfg.Version != 1 {
+		return nil, errors.New("invalid existing setup network policy")
+	}
+	if err := validateSetupNetworkPolicy(cfg.ApprovedUpstreams, cfg.PrivateUpstreamCIDRs, validate); err != nil {
+		return nil, err
+	}
+	return cloneStrings(cfg.PrivateUpstreamCIDRs), nil
+}
+
+func validateSetupNetworkPolicy(entries, networks []string, validate func([]string, []string) error) error {
+	if len(networks) == 0 {
+		return validateDeprecatedDestinations(entries)
+	}
+	if len(entries) > 10000 || len(networks) > 128 {
+		return errors.New("existing setup network policy exceeds limits")
+	}
+	for _, entry := range entries {
+		if len(entry) > 4096 {
+			return errors.New("existing setup network policy exceeds limits")
+		}
+	}
+	for _, network := range networks {
+		if len(network) > 128 {
+			return errors.New("existing setup network policy exceeds limits")
+		}
+	}
+	if validate == nil {
+		return errors.New("setup network policy validator is unavailable")
+	}
+	if err := validate(nil, networks); err != nil {
+		return errors.New("invalid existing setup network policy")
+	}
+	return nil
+}
+
+// Legacy lists are bounded data, never a live network policy. Their exact URL
+// semantics are checked only by the one-time destination proof reconciliation.
+func validateDeprecatedDestinations(entries []string) error {
+	if len(entries) > 10000 {
+		return errors.New("legacy destination list exceeds supported size")
+	}
+	for _, entry := range entries {
+		if len(entry) > 4096 {
+			return errors.New("legacy destination entry exceeds supported size")
+		}
+	}
+	return nil
+}
+
+// Preserve migration evidence during identity/setup recovery. A stale browser
+// cannot replace it, and an omitted form field must not erase it before upgrade.
+func setupLegacyDestinations(directory string, defaults []string) ([]string, error) {
+	body, err := readBounded(filepath.Join(directory, "runtime.json"), 1<<20)
+	if errors.Is(err, os.ErrNotExist) {
+		if err := validateDeprecatedDestinations(defaults); err != nil {
+			return nil, err
+		}
+		return cloneStrings(defaults), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var cfg RuntimeConfig
+	if json.Unmarshal(body, &cfg) != nil || cfg.Version != 1 {
+		return nil, errors.New("invalid existing destination migration configuration")
+	}
+	if err := validateDeprecatedDestinations(cfg.ApprovedUpstreams); err != nil {
+		return nil, err
+	}
+	return cloneStrings(cfg.ApprovedUpstreams), nil
 }

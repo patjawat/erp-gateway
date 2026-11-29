@@ -67,7 +67,7 @@ func TestSettingsApplyPreservesCredentialsKeyAndIdentity(t *testing.T) {
 	// Mutating caller-owned or returned slices must not mutate the manager.
 	settings.ApprovedUpstreams[0] = "tampered"
 	read, err := m.Settings()
-	if err != nil || read.ApprovedUpstreams[0] != "01447=https://hospital.example.org" {
+	if err != nil || len(read.ApprovedUpstreams) != 0 || !bytes.Equal(key, key2) {
 		t.Fatal(read, err)
 	}
 	read.TrustedProxyCIDRs[0] = "tampered"
@@ -89,7 +89,7 @@ func TestInvalidFailedAndCancelledSettingsKeepCurrentConfig(t *testing.T) {
 	before, _ := os.ReadFile(filepath.Join(m.options.Directory, "runtime.json"))
 	key, _ := readEncryptionKey(m.options.Directory)
 	original, _ := m.Settings()
-	for _, mutate := range []func(*PublicSettings){func(s *PublicSettings) { s.PublicURL = "http://plain.example.org" }, func(s *PublicSettings) { s.PublicURL = "https://gateway.example.org:65536" }, func(s *PublicSettings) { s.TrustedProxyCIDRs = []string{"0.0.0.0/0"} }, func(s *PublicSettings) { s.TrustedProxyCIDRs = []string{"10.0.0.0/8"} }, func(s *PublicSettings) { s.TrustedProxyCIDRs = []string{"172.18.1.5/16"} }, func(s *PublicSettings) { s.ApprovedUpstreams = []string{"01447=http://hospital.example.org"} }} {
+	for _, mutate := range []func(*PublicSettings){func(s *PublicSettings) { s.PublicURL = "http://plain.example.org" }, func(s *PublicSettings) { s.PublicURL = "https://gateway.example.org:65536" }, func(s *PublicSettings) { s.TrustedProxyCIDRs = []string{"0.0.0.0/0"} }, func(s *PublicSettings) { s.TrustedProxyCIDRs = []string{"10.0.0.0/8"} }, func(s *PublicSettings) { s.TrustedProxyCIDRs = []string{"172.18.1.5/16"} }, func(s *PublicSettings) { s.ApprovedUpstreams = []string{strings.Repeat("x", 4097)} }} {
 		input := original
 		mutate(&input)
 		if err := m.ApplySettings(context.Background(), input); err == nil {

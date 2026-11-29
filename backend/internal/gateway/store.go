@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -33,6 +32,7 @@ type Hospital struct {
 	ExpiryDate       string             `json:"expiry_date"`
 	Usage            *hospitalUsageView `json:"usage,omitempty"`
 	key              []byte
+	destinationProof []byte
 }
 
 type Audit struct {
@@ -173,13 +173,13 @@ func (s *Store) decrypt(purpose string, value []byte) (string, error) {
 	return string(plain), err
 }
 
-const hospitalColumns = "id,code,name,province,api_url,gateway_key,approval_status,enabled,connection_status,checked_at,created_at,start_date,expiry_date"
+const hospitalColumns = legacyHospitalColumns + ",destination_proof"
 
 type scanner interface{ Scan(...any) error }
 
 func scanHospital(row scanner) (Hospital, error) {
 	var h Hospital
-	err := row.Scan(&h.ID, &h.Code, &h.Name, &h.Province, &h.APIURL, &h.key, &h.ApprovalStatus, &h.Enabled, &h.ConnectionStatus, &h.CheckedAt, &h.CreatedAt, &h.StartDate, &h.ExpiryDate)
+	err := row.Scan(&h.ID, &h.Code, &h.Name, &h.Province, &h.APIURL, &h.key, &h.ApprovalStatus, &h.Enabled, &h.ConnectionStatus, &h.CheckedAt, &h.CreatedAt, &h.StartDate, &h.ExpiryDate, &h.destinationProof)
 	return h, err
 }
 func (s *Store) hospital(ctx context.Context, field, value string) (Hospital, error) {
@@ -211,9 +211,15 @@ func (s *Store) addHospital(ctx context.Context, h Hospital, key string) (Hospit
 	}
 	h.ID = id
 	h.ApprovalStatus = "pending"
+	h.Enabled = false
 	h.ConnectionStatus = "unknown"
+	h.CheckedAt = nil
 	h.CreatedAt = time.Now().Unix()
 	h.key, err = s.encrypt("hospital:"+id, key)
+	if err != nil {
+		return h, err
+	}
+	h.destinationProof, err = s.sealDestinationProof(h)
 	if err != nil {
 		return h, err
 	}
@@ -222,7 +228,7 @@ func (s *Store) addHospital(ctx context.Context, h Hospital, key string) (Hospit
 		return h, err
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, `INSERT INTO hospitals(id,code,name,province,api_url,gateway_key,created_at,start_date,expiry_date) VALUES(?,?,?,?,?,?,?,?,?)`, h.ID, h.Code, h.Name, h.Province, h.APIURL, h.key, h.CreatedAt, h.StartDate, h.ExpiryDate)
+	_, err = tx.ExecContext(ctx, `INSERT INTO hospitals(id,code,name,province,api_url,gateway_key,created_at,start_date,expiry_date,destination_proof) VALUES(?,?,?,?,?,?,?,?,?,?)`, h.ID, h.Code, h.Name, h.Province, h.APIURL, h.key, h.CreatedAt, h.StartDate, h.ExpiryDate, h.destinationProof)
 	if err != nil {
 		return h, err
 	}
@@ -233,19 +239,44 @@ func (s *Store) addHospital(ctx context.Context, h Hospital, key string) (Hospit
 	return h, tx.Commit()
 }
 func (s *Store) connection(ctx context.Context, snapshot Hospital, online bool) error {
-	status := "offline"
-	if online {
-		status = "online"
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	result, err := s.db.ExecContext(ctx, "UPDATE hospitals SET connection_status=?,checked_at=? WHERE id=? AND api_url=? AND gateway_key=? AND name=? AND province=?", status, time.Now().Unix(), snapshot.ID, snapshot.APIURL, snapshot.key, snapshot.Name, snapshot.Province)
+	defer tx.Rollback()
+	h, err := scanHospital(tx.QueryRowContext(ctx, "SELECT "+hospitalColumns+" FROM hospitals WHERE id=?", snapshot.ID))
+	if err != nil {
+		return err
+	}
+	if !sameDestinationSnapshot(h, snapshot) {
+		return errConfigChanged
+	}
+	if _, err = s.verifyDestinationProof(h); err != nil {
+		return err
+	}
+	previousProof := h.destinationProof
+	h.ConnectionStatus = "offline"
+	if online {
+		h.ConnectionStatus = "online"
+	}
+	checked := time.Now().Unix()
+	h.CheckedAt = &checked
+	proof, err := s.sealDestinationProof(h)
+	if err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, "UPDATE hospitals SET connection_status=?,checked_at=?,destination_proof=? WHERE id=? AND destination_proof=? AND api_url=? AND gateway_key=? AND name=? AND province=?", h.ConnectionStatus, checked, proof, h.ID, previousProof, h.APIURL, h.key, h.Name, h.Province)
 	if err != nil {
 		return err
 	}
 	count, err := result.RowsAffected()
-	if err == nil && count == 0 {
+	if err != nil {
+		return err
+	}
+	if count != 1 {
 		return errConfigChanged
 	}
-	return err
+	return tx.Commit()
 }
 func (s *Store) change(ctx context.Context, id, action, reason string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -257,25 +288,43 @@ func (s *Store) change(ctx context.Context, id, action, reason string) error {
 	if err != nil {
 		return err
 	}
+	if _, err = s.verifyDestinationProof(h); err != nil {
+		return err
+	}
+	previousProof := h.destinationProof
 	switch action {
 	case "approve", "enable":
 		if action == "enable" && h.ApprovalStatus != "approved" {
 			return errors.New("hospital must be approved first")
 		}
-		if h.ConnectionStatus != "online" || h.CheckedAt == nil || *h.CheckedAt < time.Now().Add(-5*time.Minute).Unix() {
+		if h.ConnectionStatus != "online" || h.CheckedAt == nil || *h.CheckedAt < time.Now().Add(-5*time.Minute).Unix() || *h.CheckedAt > time.Now().Unix() {
 			return errors.New("test the connection successfully within five minutes first")
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE hospitals SET approval_status='approved',enabled=1 WHERE id=?", id)
+		h.ApprovalStatus, h.Enabled = "approved", true
 	case "suspend":
-		_, err = tx.ExecContext(ctx, "UPDATE hospitals SET enabled=0 WHERE id=?", id)
-		if err == nil {
-			_, err = tx.ExecContext(ctx, "UPDATE sessions SET revoked=1,erp_token=X'' WHERE hospital_id=?", id)
-		}
+		h.Enabled = false
 	default:
 		return errors.New("invalid action")
 	}
+	proof, err := s.sealDestinationProof(h)
 	if err != nil {
 		return err
+	}
+	result, err := tx.ExecContext(ctx, "UPDATE hospitals SET approval_status=?,enabled=?,destination_proof=? WHERE id=? AND destination_proof=?", h.ApprovalStatus, h.Enabled, proof, id, previousProof)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return errConfigChanged
+	}
+	if action == "suspend" {
+		if _, err = tx.ExecContext(ctx, "UPDATE sessions SET revoked=1,erp_token=X'' WHERE hospital_id=?", id); err != nil {
+			return err
+		}
 	}
 	_, err = tx.ExecContext(ctx, "INSERT INTO audit(hospital_id,hospital_code,action,reason,created_at) VALUES(?,?,?,?,?)", id, h.Code, action, reason, time.Now().Unix())
 	if err != nil {
@@ -307,7 +356,10 @@ func (s *Store) createSession(ctx context.Context, h Hospital, upstream contract
 	if !active(current) {
 		return "", errDisabled
 	}
-	if current.APIURL != h.APIURL || !bytes.Equal(current.key, h.key) {
+	if _, err = s.verifyDestinationProof(current); err != nil {
+		return "", err
+	}
+	if !sameDestinationSnapshot(current, h) {
 		return "", errConfigChanged
 	}
 	// Keep one active mobile session per user and hospital independently of ERP web sessions.

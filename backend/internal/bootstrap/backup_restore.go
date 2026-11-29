@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -208,16 +209,25 @@ func (s *backupService) inspectRepo(ctx context.Context, id string, repository b
 	settings := policy.Settings()
 	payload.Config.WebAccess = &settings
 	if s.m.options.ValidatePolicy != nil {
-		if err := s.m.options.ValidatePolicy(payload.Config.ApprovedUpstreams, payload.Config.PrivateUpstreamCIDRs); err != nil {
+		if err := s.m.options.ValidatePolicy(nil, payload.Config.PrivateUpstreamCIDRs); err != nil {
 			return result, err
 		}
+	}
+	if err := validateDeprecatedDestinations(payload.Config.ApprovedUpstreams); err != nil {
+		return result, err
+	}
+	// The archive's manifest continues to authenticate the untouched capture.
+	// Upgrade a different file and seal its digest into the inspection instead.
+	candidate, candidateHash, err := s.prepareDestinationCandidate(ctx, stage, database, key, payload.Config.ApprovedUpstreams)
+	if err != nil {
+		return result, err
 	}
 	result.Payload = payload
 	result.PublicURL = payload.Config.PublicURL
 	result.CreatedAt = manifest.CreatedAt
 	result.Ready = true
 	result.Summary = map[string]int64{}
-	u := &url.URL{Scheme: "file", Path: filepath.ToSlash(database), RawQuery: "mode=ro"}
+	u := &url.URL{Scheme: "file", Path: filepath.ToSlash(candidate), RawQuery: "mode=ro"}
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
 		return result, err
@@ -234,7 +244,7 @@ func (s *backupService) inspectRepo(ctx context.Context, id string, repository b
 		}
 		result.Summary[table] = count
 	}
-	inspection := resultInspection{Result: result, Manifest: manifest, Payload: payload, Settings: result.Settings, SnapshotID: snapshotID, Secret: secret}
+	inspection := resultInspection{Result: result, Manifest: manifest, Payload: payload, Settings: result.Settings, SnapshotID: snapshotID, Secret: secret, CandidateHash: candidateHash}
 	if err := s.saveSealed(filepath.Join(stage, "inspection.enc"), inspection); err != nil {
 		return result, err
 	}
@@ -343,6 +353,7 @@ type resultInspection struct {
 	Settings          backupState       `json:"settings"`
 	SnapshotID        string            `json:"snapshot_id"`
 	Secret            string            `json:"secret"`
+	CandidateHash     string            `json:"candidate_hash,omitempty"`
 }
 
 func (s *backupService) loadInspection(id string) (resultInspection, error) {
@@ -365,6 +376,7 @@ type cutoverEntry struct {
 	Next    string `json:"next"`
 	Old     string `json:"old"`
 	Existed bool   `json:"existed"`
+	SHA256  string `json:"sha256,omitempty"`
 }
 type cutoverJournal struct {
 	Version          int            `json:"version"`
@@ -404,6 +416,12 @@ func validateCutoverJournal(j cutoverJournal, configDir, dbPath string) error {
 		allowed := entry.Target == dbPath || entry.Target == dbPath+"-wal" || entry.Target == dbPath+"-shm" || entry.Target == dbPath+"-journal" || entry.Target == filepath.Join(configDir, "runtime.json") || entry.Target == filepath.Join(configDir, "encryption.key") || entry.Target == filepath.Join(configDir, "integrations", "fcm.json") || entry.Target == filepath.Join(configDir, ".backup", "state.enc")
 		if !allowed || seen[entry.Target] || entry.Old != entry.Target+".before-"+j.ID || (entry.Next != "" && entry.Next != entry.Target+".next-"+j.ID) {
 			return errors.New("invalid restore journal paths")
+		}
+		if entry.SHA256 != "" {
+			decoded, err := hex.DecodeString(entry.SHA256)
+			if err != nil || len(decoded) != 32 || entry.Next == "" {
+				return errors.New("invalid restore candidate digest")
+			}
 		}
 		seen[entry.Target] = true
 	}
@@ -584,6 +602,10 @@ func (s *backupService) activateRestore(ctx context.Context, id, public string, 
 	if err := CheckDatabaseKey(filepath.Join(capture, "gateway.db"), key); err != nil {
 		return err
 	}
+	candidate := filepath.Join(s.root, "staging", id, "candidate.db")
+	if err := verifyDestinationCandidate(candidate, inspection.CandidateHash); err != nil {
+		return err
+	}
 	// The healthy destination is backed up before any fence or replacement.
 	s.m.mu.Lock()
 	healthy := s.m.current != nil && !s.m.fenced
@@ -647,8 +669,12 @@ func (s *backupService) activateRestore(ctx context.Context, id, public string, 
 		journal.Entries = append(journal.Entries, cutoverEntry{Target: target, Next: next, Old: target + ".before-" + transactionID})
 		return nil
 	}
-	// Prepare the large immutable database copy before draining the destination.
-	if err := add(s.m.options.DatabasePath, nil, filepath.Join(capture, "gateway.db")); err != nil {
+	// Copy the already-reconciled, inspected candidate before draining the destination.
+	if err := add(s.m.options.DatabasePath, nil, candidate); err != nil {
+		return err
+	}
+	journal.Entries[len(journal.Entries)-1].SHA256 = inspection.CandidateHash
+	if err := verifyDestinationCandidate(journal.Entries[len(journal.Entries)-1].Next, inspection.CandidateHash); err != nil {
 		return err
 	}
 	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
@@ -679,6 +705,9 @@ func (s *backupService) activateRestore(ctx context.Context, id, public string, 
 		return err
 	}
 	journal.Entries = append(journal.Entries, cutoverEntry{Target: stateTarget, Next: stateNext, Old: stateTarget + ".before-" + transactionID})
+	if err := verifyCutoverCandidates(journal); err != nil {
+		return err
+	}
 	if err := s.m.freeze(ctx, "restore"); err != nil {
 		return err
 	}
@@ -716,6 +745,11 @@ func (s *backupService) activateRestore(ctx context.Context, id, public string, 
 		}
 	}()
 	for _, entry := range journal.Entries {
+		if entry.SHA256 != "" {
+			if err := verifyDestinationCandidate(entry.Next, entry.SHA256); err != nil {
+				return rollback(err)
+			}
+		}
 		if entry.Target == stateTarget {
 			s.mu.Lock()
 			stateLocked = true
@@ -791,6 +825,11 @@ func (s *backupService) activateRestore(ctx context.Context, id, public string, 
 	s.m.mu.Unlock()
 	if err := os.RemoveAll(capture); err != nil {
 		return errors.New("เปิดข้อมูลกู้คืนแล้ว แต่ลบพื้นที่ชั่วคราวไม่สำเร็จ")
+	}
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		if err := os.Remove(candidate + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return errors.New("เปิดข้อมูลกู้คืนแล้ว แต่ลบฐานข้อมูลทดสอบการกู้คืนไม่สำเร็จ")
+		}
 	}
 	return nil
 }

@@ -1,0 +1,83 @@
+import { Component, computed, signal } from "@angular/core";
+import {
+  buildErpApiConfig,
+  defaultErpApiConfigDraft,
+  type ErpApiConfigField,
+} from "./erp-api-config";
+
+let guideSequence = 0;
+
+@Component({
+  selector: "gw-erp-api-config-guide",
+  standalone: true,
+  templateUrl: "./erp-api-config-guide.component.html",
+  styles: [`
+    :host { display: block; min-width: 0; margin-block: 18px; }
+    .guide-intro { max-width: 72ch; color: var(--muted); }
+    .guide-fields { margin-top: 4px; }
+    .help { font-weight: 400; }
+    details { border-top: 1px solid var(--border); padding-top: 8px; }
+    summary { min-height: 44px; padding: 10px 0; color: var(--accent); font-weight: 600; cursor: pointer; }
+    summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+    .advanced-fields { padding-top: 12px; }
+    .config-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+    .config-output { width: 100%; min-width: 0; max-width: 100%; height: 25rem; padding: 12px; border: 1px solid var(--border); border-radius: 8px; resize: vertical; overflow: auto; white-space: pre; font: 12px/1.75 ui-monospace, monospace; background: var(--bg); color: var(--text); }
+    .guide-steps { margin: 0; padding-left: 24px; display: grid; gap: 16px; }
+    .guide-steps p { margin-top: 4px; max-width: 75ch; color: var(--muted); }
+    .guide-steps code, .guide-path { overflow-wrap: anywhere; }
+    .url-copy { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin-top: 10px; }
+    .url-copy textarea { flex: 1 1 240px; min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); resize: none; overflow-wrap: anywhere; }
+    .copy-status { color: var(--accent); }
+    .copy-status:empty { display: none; }
+    .env-values { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 8px 16px; margin: 12px 0; }
+    .env-values dt { font-family: ui-monospace, monospace; font-size: 12px; overflow-wrap: anywhere; }
+    .env-values dd { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+    button:disabled { cursor: not-allowed; }
+    @media (max-width: 600px) { .env-values { grid-template-columns: minmax(0, 1fr); gap: 4px; } .env-values dd { margin-bottom: 10px; } .config-output { height: 21rem; } }
+  `],
+})
+export class ErpApiConfigGuideComponent {
+  readonly controlPrefix = `erp-api-guide-${++guideSequence}`;
+  readonly draft = signal(defaultErpApiConfigDraft());
+  readonly generated = computed(() => buildErpApiConfig(this.draft()));
+  readonly feedback = signal("");
+  readonly advancedFields: { key: ErpApiConfigField; label: string; help: string }[] = [
+    { key: "backendHost", label: "ที่อยู่ ERP ภายใน", help: "127.0.0.1 เมื่อ Nginx อยู่บน host; หากอยู่ Docker network เดียวกัน ใช้ชื่อ service เช่น erp และพอร์ตภายในของ service" },
+    { key: "rootPath", label: "โฟลเดอร์ติดตั้ง ERP", help: "ใช้กำหนดพาธ CA และ proxy secret เริ่มต้น" },
+    { key: "caPath", label: "ไฟล์ CA สาธารณะของ Gateway", help: "ใช้ CA เดิมร่วมกันได้เมื่อเป็นผู้ออกใบ client ของ Gateway ตัวเดียวกัน" },
+    { key: "secretPath", label: "ไฟล์ proxy-secret.conf", help: "แยก secret สำหรับ ERP แต่ละชุด และใช้ค่าเดียวกับ ERP_API_PROXY_SECRET" },
+    { key: "certificatePath", label: "ไฟล์ใบ HTTPS ของโดเมน (fullchain)", help: "ใบต้องครอบคลุมโดเมนนี้ พาธเริ่มต้นเป็นตัวอย่างของ Let's Encrypt" },
+    { key: "certificateKeyPath", label: "ไฟล์ private key ของใบ HTTPS", help: "ระบุพาธไฟล์ที่ Nginx อ่านได้ ไม่ต้องวางเนื้อหา private key ในหน้านี้" },
+  ];
+  readonly advancedError = computed(() => this.advancedFields.some((field) => !!this.generated().errors[field.key]));
+
+  onInput(field: ErpApiConfigField, event: Event): void {
+    this.setField(field, (event.target as HTMLInputElement).value);
+  }
+
+  setField(field: ErpApiConfigField, value: string): void {
+    this.draft.update((draft) => ({ ...draft, [field]: value }));
+    this.feedback.set("");
+  }
+
+  resetPaths(): void {
+    this.draft.update((draft) => ({ ...draft, rootPath: null, caPath: null, secretPath: null, certificatePath: null, certificateKeyPath: null }));
+    this.feedback.set("");
+  }
+
+  async copy(kind: "config" | "url", output: HTMLTextAreaElement): Promise<void> {
+    const generated = this.generated();
+    const value = kind === "config" ? generated.config : generated.apiUrl;
+    if (!value) return;
+    output.value = value;
+    this.feedback.set("");
+    try {
+      await navigator.clipboard.writeText(value);
+      this.feedback.set(kind === "config" ? "คัดลอก config Nginx แล้ว ตรวจพาธและไฟล์ให้ครบก่อนนำไปใช้" : "คัดลอก URL แล้ว วางที่หน้าหน่วยงาน จากนั้นทดสอบและอนุมัติ");
+    } catch {
+      output.focus();
+      output.select();
+      this.feedback.set("เลือกข้อความแล้ว กด ⌘C บน Mac หรือ Ctrl+C เพื่อคัดลอก");
+    }
+  }
+}

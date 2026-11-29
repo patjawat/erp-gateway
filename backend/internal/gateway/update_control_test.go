@@ -64,12 +64,7 @@ func newUpdateRig(t *testing.T, n int) *updateRig {
 		if e != nil {
 			t.Fatal(e)
 		}
-		_, e = store.db.Exec("UPDATE hospitals SET approval_status='approved',enabled=1 WHERE id=?", h.ID)
-		if e != nil {
-			t.Fatal(e)
-		}
-		h.ApprovalStatus = "approved"
-		h.Enabled = true
+		h = approveHospitalFixture(t, store, h)
 		rig.sites = append(rig.sites, h)
 		w := rig.call(t, "POST", "/admin/api/hospitals/"+h.ID+"/updater-token", map[string]any{}, "", true)
 		var out struct {

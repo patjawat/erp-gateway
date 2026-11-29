@@ -51,6 +51,7 @@
   <p class="muted">ยังไม่มีการตั้งค่าที่อ่านและแก้ไขผ่านเว็บได้</p>
   }
 </section>
+<gw-erp-api-config-guide />
 <section class="panel stack" aria-labelledby="recovery-heading">
   <h2 id="recovery-heading">ไฟล์สำหรับกู้คืนระบบ</h2>
   <p class="muted">
@@ -97,32 +98,6 @@
           autocomplete="url"
         /><span class="help"
           >{{ publicURLHelp() }}</span
-        ></label
-      >
-      <label class="field field-wide"
-        >ปลายทาง API ที่อนุญาต<textarea
-          name="upstreams"
-          [(ngModel)]="draft.approved_upstreams"
-          [disabled]="busy()"
-          rows="5"
-          placeholder="12345=https://api.example.org"
-          spellcheck="false"
-        ></textarea
-        ><span class="help"
-          >หนึ่งรายการต่อบรรทัด รูปแบบ รหัสหน่วยงาน 5 หลัก=https://ปลายทาง</span
-        ></label
-      >
-      <label class="field field-wide"
-        >เครือข่ายภายในของปลายทาง<textarea
-          name="privateCidrs"
-          [(ngModel)]="draft.private_upstream_cidrs"
-          [disabled]="busy()"
-          rows="3"
-          placeholder="10.10.0.0/16"
-          spellcheck="false"
-        ></textarea
-        ><span class="help"
-          >ระบุ CIDR ที่จำเป็น หนึ่งรายการต่อบรรทัด</span
         ></label
       >
       <label class="field field-wide" [hidden]="!isHTTPSDraft()"

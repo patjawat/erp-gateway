@@ -116,6 +116,9 @@ func newDirectoryDiscoveryRig(t *testing.T) *directoryDiscoveryRig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
+	if err := store.migrateHospitalDestinations(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
 	r := &directoryDiscoveryRig{store: store, sites: map[string]Hospital{}, tokens: map[string]string{}, fixtures: map[string]*directoryFixture{}}
 	approved := []string{}
 	for _, code := range []string{"11447", "12448"} {
@@ -130,13 +133,7 @@ func newDirectoryDiscoveryRig(t *testing.T) *directoryDiscoveryRig {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = store.db.Exec("UPDATE hospitals SET approval_status='approved',enabled=1 WHERE id=?", h.ID); err != nil {
-			t.Fatal(err)
-		}
-		h, err = store.hospital(context.Background(), "id", h.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
+		h = approveHospitalFixture(t, store, h)
 		token, err := store.createSession(context.Background(), h, contracts.Token{UserID: json.RawMessage("7"), AccessToken: "upstream-token-" + code, ExpiresAt: time.Now().Add(time.Hour).Unix()})
 		if err != nil {
 			t.Fatal(err)
@@ -329,15 +326,7 @@ func TestDirectoryDiscoveryKeyRotationInvalidatesCachedBackend(t *testing.T) {
 	}
 	f := r.fixtures["11447"]
 	f.key, f.markerPresent, f.marker = strings.Repeat("new-key", 8), true, "erp_api_module"
-	h := r.sites["11447"]
-	key, err := r.store.encrypt("hospital:"+h.ID, f.key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = r.store.db.Exec("UPDATE hospitals SET gateway_key=? WHERE id=?", key, h.ID); err != nil {
-		t.Fatal(err)
-	}
-	r.renewSession(t, "11447")
+	editDirectoryHospitalFixture(t, r, "11447", r.sites["11447"].APIURL, f.key)
 	w := r.request("11447", "/depdrop/employee-by-id")
 	if w.Code != 200 || f.statusCalls != 2 || f.goCalls != 1 || f.erpCalls != 1 {
 		t.Fatal(w.Code, f.statusCalls, f.goCalls, f.erpCalls)
@@ -360,16 +349,7 @@ func TestDirectoryDiscoveryURLChangeDoesNotReusePreviousBackend(t *testing.T) {
 		f.serve(t, w, req)
 		return w.Result(), nil
 	})
-	policy, err := newUpstreamPolicy([]string{"11447=https://replacement.example.invalid", "12448=https://12448.example.invalid"}, nil, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.app.egress = policy
-	r.app.managementRevision = managementFingerprint(policy, nil)
-	if _, err = r.store.db.Exec("UPDATE hospitals SET api_url=? WHERE id=?", "https://replacement.example.invalid", r.sites["11447"].ID); err != nil {
-		t.Fatal(err)
-	}
-	r.renewSession(t, "11447")
+	editDirectoryHospitalFixture(t, r, "11447", "https://replacement.example.invalid", "")
 	w := r.request("11447", "/depdrop/employee-by-id")
 	if w.Code != 200 || f.statusCalls != 2 || f.goCalls != 1 || f.erpCalls != 1 {
 		t.Fatal(w.Code, f.statusCalls, f.goCalls, f.erpCalls)

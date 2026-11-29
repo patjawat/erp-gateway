@@ -24,7 +24,6 @@ export interface CertificatesResponse {
 export interface RuntimeSettings {
   public_url: string;
   trusted_proxy_cidrs: string[];
-  approved_upstreams: string[];
   private_upstream_cidrs: string[];
 }
 

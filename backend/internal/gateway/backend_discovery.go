@@ -172,7 +172,7 @@ func directoryBackendFingerprint(h Hospital, revision string) string {
 
 func (s *Server) directoryUpstreamPath(ctx context.Context, h Hospital) (string, error) {
 	// Validate even before a cache hit: cached metadata is not an egress grant.
-	if _, err := s.egress.approvedURL(h.Code, h.APIURL); err != nil {
+	if _, _, err := s.destinationFor(ctx, h, false); err != nil {
 		return "", errDirectoryBackend
 	}
 	key := directoryBackendFingerprint(h, s.managementRevision)

@@ -98,7 +98,7 @@
       if(!value){
         for(const p of pages.values()){p.controller?.abort();p.generation++;p.loading=false;p.loaded=false;p.items=[];p.cursor=null;}
         ui.selected.clear();ui.dashboard=null;byId("updater-token-value").value="";
-        ui.settingsBase=null;ui.settingsDraft=null;ui.settingsDirty=false;ui.settingsEditable=false;ui.settingsSaving=false;ui.recoveryController?.abort();ui.recoveryBusy=false;byId("settings-form").reset();byId("settings-review").hidden=true;byId("recovery-export-form").reset();for(const id of ["settings-public-url","settings-proxies","settings-upstreams","settings-private-cidrs","settings-reset","settings-review-submit","settings-refresh","recovery-export-submit"])byId(id).disabled=false;byId("settings-apply").disabled=true;
+        ui.settingsBase=null;ui.settingsDraft=null;ui.settingsDirty=false;ui.settingsEditable=false;ui.settingsSaving=false;ui.recoveryController?.abort();ui.recoveryBusy=false;byId("settings-form").reset();byId("settings-review").hidden=true;byId("recovery-export-form").reset();for(const id of ["settings-public-url","settings-proxies","settings-reset","settings-review-submit","settings-refresh","recovery-export-submit"])byId(id).disabled=false;byId("settings-apply").disabled=true;
         if(byId("token-dialog").open)byId("token-dialog").close();
       } else {ui.screen="overview";document.querySelectorAll("[data-view]").forEach(el=>el.hidden=el.dataset.view!=="overview");}
     },
@@ -142,8 +142,8 @@
   }
   byId("dashboard-refresh").addEventListener("click",()=>showScreen("overview",{refresh:true}));
   function summary(rows){const dl=document.createDocumentFragment();for(const [label,value] of rows){const row=node("div");row.append(node("dt","",label),node("dd","",String(value??"ยังไม่มีข้อมูล")));dl.append(row);}return dl;}
-  const settingsFields={public_url:"settings-public-url",trusted_proxy_cidrs:"settings-proxies",approved_upstreams:"settings-upstreams",private_upstream_cidrs:"settings-private-cidrs"};
-  const settingsLabels={public_url:"ที่อยู่ Gateway",trusted_proxy_cidrs:"เครือข่าย Reverse proxy ที่เชื่อถือ",approved_upstreams:"ปลายทาง API ที่อนุญาต",private_upstream_cidrs:"เครือข่ายภายในของปลายทาง"};
+  const settingsFields={public_url:"settings-public-url",trusted_proxy_cidrs:"settings-proxies"};
+  const settingsLabels={public_url:"ที่อยู่ Gateway",trusted_proxy_cidrs:"เครือข่าย Reverse proxy ที่เชื่อถือ"};
   function privateIPLiteral(host) {
     if(host.startsWith("["))return /^\[f[cd][0-9a-f]{2}:/i.test(host);
     const parts=host.split(".");if(parts.length!==4||parts.some(part=>!/^(0|[1-9]\d{0,2})$/.test(part)||Number(part)>255))return false;
@@ -182,7 +182,7 @@
     ui.settingsDirty=false;ui.settingsDraft=null;byId("settings-review").hidden=true;setError("settings-error","");
   }
   function settingsPayload(){
-    const value={};for(const [key,id] of Object.entries(settingsFields))value[key]=key==="public_url"?byId(id).value.trim():byId(id).value.split(/[\n,]+/).map(line=>line.trim()).filter(Boolean);return value;
+    const value={private_upstream_cidrs:ui.settingsBase?.private_upstream_cidrs};for(const [key,id] of Object.entries(settingsFields))value[key]=key==="public_url"?byId(id).value.trim():byId(id).value.split(/[\n,]+/).map(line=>line.trim()).filter(Boolean);return value;
   }
   async function loadSettings(){
     if(!ui.authenticated||ui.screen!=="settings")return;
@@ -352,7 +352,7 @@
     if(!ui.setupURLTouched&&!byId("setup-public-url").value&&typeof data.public_url==="string")byId("setup-public-url").value=data.public_url;
     advancedProxyFields("setup");return true;
   }
-  function setupPayload(){const list=id=>byId(id).value.split(/[\n,]+/).map(v=>v.trim()).filter(Boolean);return {admin_username:byId("setup-username").value.trim(),admin_password:byId("setup-password").value,public_url:byId("setup-public-url").value.trim(),trusted_proxy_cidrs:list("setup-proxies"),approved_upstreams:list("setup-upstreams"),private_upstream_cidrs:list("setup-private-cidrs"),client_certificate_pem:byId("setup-cert").value,client_private_key_pem:byId("setup-key").value,hospital_ca_pem:byId("setup-ca").value,...(byId("setup-encryption-key").value?{encryption_key:byId("setup-encryption-key").value}:{})};}
+  function setupPayload(){const list=id=>byId(id).value.split(/[\n,]+/).map(v=>v.trim()).filter(Boolean);return {admin_username:byId("setup-username").value.trim(),admin_password:byId("setup-password").value,public_url:byId("setup-public-url").value.trim(),trusted_proxy_cidrs:list("setup-proxies"),client_certificate_pem:byId("setup-cert").value,client_private_key_pem:byId("setup-key").value,hospital_ca_pem:byId("setup-ca").value,...(byId("setup-encryption-key").value?{encryption_key:byId("setup-encryption-key").value}:{})};}
   function setupStep(step){ui.setupStep=step;document.querySelectorAll("[data-setup-panel]").forEach(el=>el.hidden=Number(el.dataset.setupPanel)!==step);document.querySelectorAll("[data-setup-step]").forEach(el=>{el.classList.toggle("active",Number(el.dataset.setupStep)===step);el.setAttribute("aria-current",Number(el.dataset.setupStep)===step?"step":"false");});byId("setup-back").hidden=step===0;byId("setup-next").hidden=step===3;byId("setup-activate").hidden=step!==3;setError("setup-error","");}
   function checkCurrentStep(){if(ui.setupStep===1&&!gatewayURLValid(byId("setup-public-url").value.trim(),ui.setupLANHTTPEnabled,ui.setupLocalHTTPEnabled)){setError("setup-error",gatewayURLMessage(ui.setupLANHTTPEnabled,ui.setupLocalHTTPEnabled));return false;}for(const field of document.querySelectorAll('[data-setup-panel="'+ui.setupStep+'"] input:not([data-ca-guide-control]),[data-setup-panel="'+ui.setupStep+'"] textarea')){if(!field.reportValidity())return false;}return true;}
   byId("setup-next").addEventListener("click",()=>{if(checkCurrentStep())setupStep(Math.min(3,ui.setupStep+1));});

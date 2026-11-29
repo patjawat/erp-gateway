@@ -31,9 +31,15 @@ func loginNextManagementServer(t *testing.T, r *testRig, next *Server) {
 
 func TestAdminSettingsProtectActiveDestinationsAndNetworks(t *testing.T) {
 	r := rig(t)
+	cfg := r.app.config
+	cfg.PrivateUpstreamCIDRs = []string{"10.1.1.1/32"}
+	next, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loginNextManagementServer(t, r, next)
 	h := r.add(t, "11447")
 	r.enable(t, h)
-	r.app.config.PrivateUpstreamCIDRs = []string{"10.1.1.1/32"}
 	wanted := RuntimeSettings{PublicURL: "https://gateway.example.invalid", ApprovedUpstreams: r.app.config.ApprovedUpstreams, PrivateUpstreamCIDRs: []string{"10.1.1.1/32"}}
 	calls := 0
 	r.app.config.ReadSettings = func() (RuntimeSettings, error) { return wanted, nil }
@@ -42,20 +48,20 @@ func TestAdminSettingsProtectActiveDestinationsAndNetworks(t *testing.T) {
 		t.Fatal("public settings exposed")
 	}
 	w := r.request(t, "GET", "/admin/api/settings", nil, "", true)
-	if w.Code != 200 || !bytes.Contains(w.Body.Bytes(), []byte(`"editable":true`)) || bytes.Contains(w.Body.Bytes(), []byte(r.app.config.AdminPassword)) {
+	if w.Code != 200 || !bytes.Contains(w.Body.Bytes(), []byte(`"editable":true`)) || bytes.Contains(w.Body.Bytes(), []byte(r.app.config.AdminPassword)) || bytes.Contains(w.Body.Bytes(), []byte(`"approved_upstreams"`)) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	missing := wanted
 	missing.ApprovedUpstreams = []string{"12448=https://12448.example.invalid"}
-	if w = r.request(t, "PUT", "/admin/api/settings", missing, "", true); w.Code != 409 || calls != 0 {
-		t.Fatal("active destination removed", w.Code, w.Body.String())
+	if w = r.request(t, "PUT", "/admin/api/settings", missing, "", true); w.Code != 200 || calls != 1 {
+		t.Fatal("deprecated list still controls registry", w.Code, w.Body.String())
 	}
 	missing = wanted
 	missing.PrivateUpstreamCIDRs = nil
-	if w = r.request(t, "PUT", "/admin/api/settings", missing, "", true); w.Code != 409 || calls != 0 {
+	if w = r.request(t, "PUT", "/admin/api/settings", missing, "", true); w.Code != 409 || calls != 1 {
 		t.Fatal("active network removed", w.Code, w.Body.String())
 	}
-	if w = r.request(t, "PUT", "/admin/api/settings", wanted, "", true); w.Code != 200 || calls != 1 {
+	if w = r.request(t, "PUT", "/admin/api/settings", wanted, "", true); w.Code != 200 || calls != 2 {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }
@@ -110,7 +116,7 @@ func TestLegacySettingsExplainMigration(t *testing.T) {
 	}
 }
 
-func TestSuspendedSiteCannotEnableAfterDestinationRemoval(t *testing.T) {
+func TestSuspendedSiteCanRetestAfterDeprecatedDestinationListChange(t *testing.T) {
 	r := rig(t)
 	h := r.add(t, "11447")
 	r.enable(t, h)
@@ -121,12 +127,12 @@ func TestSuspendedSiteCannotEnableAfterDestinationRemoval(t *testing.T) {
 	r.app.config.ApplySettings = func(_ context.Context, in RuntimeSettings) error {
 		cfg := r.app.config
 		cfg.Management = r.app.management
-		cfg.ApprovedUpstreams = in.ApprovedUpstreams
+		cfg.TrustedProxyCIDRs = in.TrustedProxyCIDRs
 		var err error
 		next, err = New(cfg)
 		return err
 	}
-	in := RuntimeSettings{PublicURL: "https://gateway.example.invalid", ApprovedUpstreams: []string{"12448=https://12448.example.invalid"}}
+	in := RuntimeSettings{PublicURL: "https://gateway.example.invalid", TrustedProxyCIDRs: []string{"127.0.0.1/32"}, ApprovedUpstreams: []string{"12448=https://12448.example.invalid"}}
 	if w := r.request(t, "PUT", "/admin/api/settings", in, "", true); w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -134,8 +140,10 @@ func TestSuspendedSiteCannotEnableAfterDestinationRemoval(t *testing.T) {
 		t.Fatal("retired handler admitted activation", w.Code, w.Body.String())
 	}
 	loginNextManagementServer(t, r, next)
-	if w := r.request(t, "POST", "/admin/api/hospitals/"+h.ID+"/enable", nil, "", true); w.Code != 409 || !bytes.Contains(w.Body.Bytes(), []byte("DESTINATION_NOT_APPROVED")) {
-		t.Fatal("removed destination re-enabled", w.Code, w.Body.String())
+	for _, action := range []string{"test", "enable"} {
+		if w := r.request(t, "POST", "/admin/api/hospitals/"+h.ID+"/"+action, nil, "", true); w.Code != 200 {
+			t.Fatal("deprecated list blocked existing hospital workflow", action, w.Code, w.Body.String())
+		}
 	}
 }
 
@@ -152,13 +160,13 @@ func TestSettingsCommitSerializesAlreadyAdmittedActivation(t *testing.T) {
 		<-release
 		cfg := r.app.config
 		cfg.Management = r.app.management
-		cfg.ApprovedUpstreams = in.ApprovedUpstreams
+		cfg.TrustedProxyCIDRs = in.TrustedProxyCIDRs
 		_, err := New(cfg)
 		return err
 	}
 	settingsDone, enableDone := make(chan *httptest.ResponseRecorder, 1), make(chan *httptest.ResponseRecorder, 1)
 	go func() {
-		settingsDone <- r.request(t, "PUT", "/admin/api/settings", RuntimeSettings{PublicURL: "https://gateway.example.invalid", ApprovedUpstreams: []string{"12448=https://12448.example.invalid"}}, "", true)
+		settingsDone <- r.request(t, "PUT", "/admin/api/settings", RuntimeSettings{PublicURL: "https://gateway.example.invalid", TrustedProxyCIDRs: []string{"127.0.0.1/32"}}, "", true)
 	}()
 	<-entered
 	go func() { enableDone <- r.request(t, "POST", "/admin/api/hospitals/"+h.ID+"/enable", nil, "", true) }()

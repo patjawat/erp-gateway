@@ -1,0 +1,85 @@
+<section class="panel stack" [attr.aria-labelledby]="controlPrefix + '-heading'">
+  <div>
+    <h2 [id]="controlPrefix + '-heading'">คู่มือตั้งค่า ERP API</h2>
+    <p class="guide-intro">กรอกข้อมูลเพื่อสร้าง config สำหรับ Nginx เดิมที่รับ HTTPS แล้วส่งต่อเข้า ERP</p>
+  </div>
+
+  <div class="form-grid guide-fields">
+    <label class="field" [for]="controlPrefix + '-domain'">
+      โดเมน ERP
+      <input [id]="controlPrefix + '-domain'" type="text" inputmode="url" autocomplete="off" spellcheck="false" maxlength="262" [value]="draft().domain" (input)="onInput('domain', $event)" [attr.aria-invalid]="!!generated().errors.domain" [attr.aria-describedby]="controlPrefix + '-domain-help ' + controlPrefix + '-domain-error'" />
+      <span class="help" [id]="controlPrefix + '-domain-help'">เช่น demo.hospital-erp.org หรือ https://demo.hospital-erp.org</span>
+      @if (generated().errors.domain) {
+      <span class="field-error" [id]="controlPrefix + '-domain-error'">{{ generated().errors.domain }}</span>
+      }
+    </label>
+    <label class="field" [for]="controlPrefix + '-erpPort'">
+      พอร์ต ERP ภายใน
+      <input [id]="controlPrefix + '-erpPort'" type="text" inputmode="numeric" autocomplete="off" maxlength="5" [value]="draft().erpPort" (input)="onInput('erpPort', $event)" [attr.aria-invalid]="!!generated().errors.erpPort" [attr.aria-describedby]="controlPrefix + '-port-help ' + controlPrefix + '-port-error'" />
+      <span class="help" [id]="controlPrefix + '-port-help'">พอร์ตที่ Nginx ส่งเข้า ERP เช่น 11447 ส่วน HTTPS ภายนอกใช้ 443</span>
+      @if (generated().errors.erpPort) {
+      <span class="field-error" [id]="controlPrefix + '-port-error'">{{ generated().errors.erpPort }}</span>
+      }
+    </label>
+  </div>
+
+  <details>
+    <summary>ปรับที่อยู่ ERP และพาธไฟล์ @if (advancedError()) { <span class="field-error">— ตรวจค่าที่ระบุในส่วนนี้</span> }</summary>
+    <p class="help">พาธเริ่มต้นเปลี่ยนตามโดเมน ตรวจให้ตรงกับไฟล์ที่ Nginx มองเห็น หากแก้พาธเอง ระบบจะเก็บค่านั้นไว้เมื่อเปลี่ยนโดเมน</p>
+    <div class="form-grid advanced-fields">
+      @for (field of advancedFields; track field.key) {
+      <label class="field" [for]="controlPrefix + '-' + field.key">
+        {{ field.label }}
+        <input [id]="controlPrefix + '-' + field.key" type="text" autocomplete="off" spellcheck="false" maxlength="1024" [value]="generated().values[field.key]" (input)="onInput(field.key, $event)" [attr.aria-invalid]="!!generated().errors[field.key]" [attr.aria-describedby]="controlPrefix + '-' + field.key + '-help ' + controlPrefix + '-' + field.key + '-error'" />
+        <span class="help" [id]="controlPrefix + '-' + field.key + '-help'">{{ field.help }}</span>
+        @if (generated().errors[field.key]) {
+        <span class="field-error" [id]="controlPrefix + '-' + field.key + '-error'">{{ generated().errors[field.key] }}</span>
+        }
+      </label>
+      }
+    </div>
+    <button class="button" type="button" (click)="resetPaths()">ใช้พาธเริ่มต้นตามโดเมน</button>
+  </details>
+
+  <div class="config-toolbar">
+    <h3>Config Nginx</h3>
+    <button class="button button-primary" type="button" [disabled]="!generated().config" (click)="copy('config', nginxConfig)">คัดลอก config Nginx</button>
+  </div>
+  <textarea #nginxConfig class="config-output" readonly wrap="off" spellcheck="false" aria-label="Config Nginx สำหรับ ERP API" [value]="generated().config" placeholder="แก้ข้อมูลที่ระบุไว้ก่อน จึงจะแสดง config สำหรับคัดลอก"></textarea>
+  <p class="help">นำไปปรับ server block HTTPS ของโดเมนนี้ใน Nginx โดยคงข้อกำหนด uploads, timeouts และ location เฉพาะของระบบเดิม ใช้แทน block เดิมของโดเมนนี้ ไม่เพิ่ม block ซ้ำ</p>
+  <p class="copy-status" role="status" aria-live="polite">{{ feedback() }}</p>
+
+  <ol class="guide-steps">
+    <li>
+      <strong>เตรียม ERP, CA และ proxy secret</strong>
+      <p>ERP ต้องมีโมดูล API และค่าตั้งครบ วาง CA สาธารณะให้ทั้ง Nginx และ PHP อ่านได้ ส่วน proxy secret ให้แยกต่อ ERP และตรงกับ <code>ERP_API_PROXY_SECRET</code></p>
+      <details>
+        <summary>ค่าที่ต้องมีใน ERP</summary>
+        <dl class="env-values">
+          <dt>ERP_API_HOSPITAL_CODE</dt><dd>รหัสหน่วยงาน 5 หลักตรงกับทะเบียน Gateway</dd>
+          <dt>ERP_API_GATEWAY_KEY</dt><dd>กุญแจเดียวกับหน่วยงานที่บันทึกใน Gateway</dd>
+          <dt>ERP_API_TOKEN_SECRET</dt><dd>Secret ลงนาม token แยกจากกุญแจอื่น อย่างน้อย 32 ไบต์</dd>
+          <dt>ERP_API_GATEWAY_CLIENT_CA_FILE</dt><dd>พาธ CA ภายใน PHP เช่น /etc/erp-api/ca/gateway-client-ca.crt.pem</dd>
+          <dt>ERP_API_GATEWAY_CLIENT_SPKI_SHA256</dt><dd>ลายนิ้วมือกุญแจจากหน้าใบรับรอง Gateway</dd>
+          <dt>ERP_API_TRUSTED_PROXY_CIDRS</dt><dd>IP/CIDR ของ Nginx ที่ PHP เห็นจากการเชื่อมต่อจริง</dd>
+          <dt>ERP_API_PROXY_SECRET</dt><dd>Secret เดียวกับใน proxy-secret.conf ใช้แหล่งตั้งค่าเดียวที่ไม่ขัดกัน</dd>
+        </dl>
+        <p class="help">ไฟล์ proxy-secret.conf มีคำสั่ง proxy_set_header X-ERP-Proxy-Secret พร้อมค่า secret ที่สร้างไว้ เมื่อแก้ environment ของ Docker ต้อง recreate ERP เพื่อโหลดค่าใหม่</p>
+      </details>
+    </li>
+    <li>
+      <strong>ตรวจ Nginx ก่อนนำไปใช้</strong>
+      <p>ใบ HTTPS ต้องครอบคลุมโดเมนนี้ ตรวจด้วย <code>nginx -t</code> ก่อน reload และให้ Gateway ทำ mTLS ถึง Nginx นี้ได้จริง ทุก location ต้องสืบทอดชุด proxy headers ครบ</p>
+    </li>
+    <li>
+      <strong>ตั้ง URL ที่หน้าหน่วยงาน แล้วทดสอบและอนุมัติ</strong>
+      <p>กรอก URL และ Gateway key ครั้งเดียวที่หน้าหน่วยงาน โดย URL ไม่มี /api หรือพอร์ต ERP ภายในต่อท้าย จากนั้นกดทดสอบและอนุมัติเมื่อเชื่อมต่อสำเร็จ</p>
+      <div class="url-copy">
+        <textarea #apiUrl readonly rows="2" spellcheck="false" aria-label="URL ปลายทาง API สำหรับ Gateway" [value]="generated().apiUrl"></textarea>
+        <button class="button" type="button" [disabled]="!generated().apiUrl" (click)="copy('url', apiUrl)">คัดลอก URL สำหรับ Gateway</button>
+        <a class="button" href="/admin/hospitals">ไปหน้าหน่วยงาน</a>
+      </div>
+      <p class="help">เมื่อเปลี่ยน URL หรือ Gateway key ระบบจะล้างผลทดสอบและการอนุมัติเดิม ให้ทดสอบและอนุมัติข้อมูลใหม่ก่อนใช้งาน</p>
+    </li>
+  </ol>
+</section>

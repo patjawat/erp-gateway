@@ -190,16 +190,31 @@ func TestBusinessRelayRechecksSessionBeforeReturningData(t *testing.T) {
 	}
 }
 
+func TestBusinessRelayRechecksDestinationProofBeforeReturningData(t *testing.T) {
+	for _, mutation := range []string{"proof", "name"} {
+		t.Run(mutation, func(t *testing.T) {
+			var r *directoryDiscoveryRig
+			r = relayRig(t, func(w http.ResponseWriter, _ *http.Request) {
+				query := "UPDATE hospitals SET destination_proof=X'00' WHERE id=?"
+				if mutation == "name" {
+					query = "UPDATE hospitals SET name='tampered during response' WHERE id=?"
+				}
+				if _, err := r.store.db.Exec(query, r.sites["12448"].ID); err != nil {
+					t.Fatal(err)
+				}
+				w.Header().Set("X-Private-Upstream", "must-not-escape")
+				_, _ = io.WriteString(w, "private data")
+			})
+			w := relayRequest(r, "GET", "/api/future", "", nil)
+			if w.Code == http.StatusOK || strings.Contains(w.Body.String(), "private data") || w.Header().Get("X-Private-Upstream") != "" {
+				t.Fatal("response escaped invalid destination authority", w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
 func TestBusinessRelayPreservesEscapedPathUnderRegisteredBase(t *testing.T) {
 	r := newDirectoryDiscoveryRig(t)
-	if _, err := r.store.db.Exec("UPDATE hospitals SET api_url=? WHERE id=?", "https://12448.example.invalid/installation", r.sites["12448"].ID); err != nil {
-		t.Fatal(err)
-	}
-	policy, err := newUpstreamPolicy([]string{"12448=https://12448.example.invalid/installation"}, nil, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.app.egress = policy
 	r.app.client.Transport = transportFunc(func(req *http.Request) (*http.Response, error) {
 		w := httptest.NewRecorder()
 		if req.URL.Path == "/installation/api/status" {
@@ -212,6 +227,7 @@ func TestBusinessRelayPreservesEscapedPathUnderRegisteredBase(t *testing.T) {
 		}
 		return w.Result(), nil
 	})
+	editDirectoryHospitalFixture(t, r, "12448", "https://12448.example.invalid/installation", "")
 	if w := relayRequest(r, "PUT", "/api/future/%61%20file?q=%2f&q=%2F", "opaque", nil); w.Code != 202 {
 		t.Fatal(w.Code, w.Body.String())
 	}

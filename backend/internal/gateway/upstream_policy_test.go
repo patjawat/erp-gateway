@@ -92,7 +92,7 @@ func TestUpstreamApprovedPrivateRouteAndResolution(t *testing.T) {
 	}
 }
 
-func TestUnapprovedRegistryChangeRejectedBeforeUpstream(t *testing.T) {
+func TestUnapprovedRegistryChangeResetsApprovalBeforeUpstream(t *testing.T) {
 	r := rig(t)
 	h := r.add(t, "11447")
 	r.enable(t, h)
@@ -100,15 +100,13 @@ func TestUnapprovedRegistryChangeRejectedBeforeUpstream(t *testing.T) {
 	other := "https://11448.example.invalid"
 	request := map[string]string{"code": h.Code, "name": "Fixture hospital", "api_url": other}
 	res := r.request(t, "PUT", "/admin/api/hospitals/"+h.ID, request, "", true)
-	if res.Code != http.StatusBadRequest {
-		t.Fatalf("registry allowed a base not approved for this hospital: %d", res.Code)
+	if res.Code != http.StatusOK {
+		t.Fatalf("registry still requires a duplicate destination list: %d", res.Code)
 	}
-	// Simulate an existing persisted registration that no longer matches the
-	// operator allowlist; the business request must not call the test upstream.
-	r.app.egress.bases[h.Code] = other
+	// Editing a saved URL clears its approval and revokes the prior session.
 	want := r.erpCalls[h.Code]
 	res = r.request(t, "GET", "/api/profile", nil, token, false)
-	if res.Code != http.StatusServiceUnavailable || r.erpCalls[h.Code] != want {
-		t.Fatal("persisted registration mismatch did not fail before forwarding")
+	if (res.Code != http.StatusUnauthorized && res.Code != http.StatusForbidden) || r.erpCalls[h.Code] != want {
+		t.Fatal("unapproved registry change did not fail before forwarding")
 	}
 }

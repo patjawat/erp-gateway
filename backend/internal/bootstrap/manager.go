@@ -39,19 +39,26 @@ type Runtime struct {
 }
 
 type Options struct {
-	Directory         string
-	DatabasePath      string
-	PublicSetupURL    string
-	TrustedProxyCIDRs []string
-	WebPolicy         webtransport.Policy
-	SetupEnabled      *bool
-	LocalSetupCIDRs   []string
-	Build             func(RuntimeConfig, []byte) (Runtime, error)
-	ValidatePolicy    func([]string, []string) error
-	Assets            http.Handler
-	Legacy            *Runtime
-	BackupBinary      string
-	IntegrationFiles  map[string]string
+	Directory            string
+	DatabasePath         string
+	PublicSetupURL       string
+	TrustedProxyCIDRs    []string
+	PrivateUpstreamCIDRs []string
+	// LegacyApprovedUpstreams is migration evidence from the existing legacy
+	// environment, used only when no persistent runtime configuration exists.
+	LegacyApprovedUpstreams []string
+	WebPolicy               webtransport.Policy
+	SetupEnabled            *bool
+	LocalSetupCIDRs         []string
+	Build                   func(RuntimeConfig, []byte) (Runtime, error)
+	ValidatePolicy          func([]string, []string) error
+	// PrepareDestinationDatabase upgrades an isolated restore candidate only.
+	// It must close/checkpoint the file before returning; original captures stay immutable.
+	PrepareDestinationDatabase func(context.Context, string, []byte, []string) error
+	Assets                     http.Handler
+	Legacy                     *Runtime
+	BackupBinary               string
+	IntegrationFiles           map[string]string
 }
 
 type running struct {
@@ -109,6 +116,8 @@ func New(options Options) (*Manager, error) {
 	if options.Directory == "" || options.DatabasePath == "" || options.Build == nil {
 		return nil, errors.New("bootstrap directory, database and runtime builder are required")
 	}
+	options.PrivateUpstreamCIDRs = cloneStrings(options.PrivateUpstreamCIDRs)
+	options.LegacyApprovedUpstreams = cloneStrings(options.LegacyApprovedUpstreams)
 	var pathErr error
 	options.Directory, pathErr = filepath.Abs(options.Directory)
 	if pathErr != nil {
@@ -200,7 +209,7 @@ func (m *Manager) validateStored(c RuntimeConfig, key []byte) error {
 		}
 	}
 	if m.options.ValidatePolicy != nil {
-		if err := m.options.ValidatePolicy(c.ApprovedUpstreams, c.PrivateUpstreamCIDRs); err != nil {
+		if err := m.options.ValidatePolicy(nil, c.PrivateUpstreamCIDRs); err != nil {
 			return err
 		}
 	}
@@ -701,6 +710,15 @@ func (m *Manager) configure(w http.ResponseWriter, r *http.Request, activate boo
 	if !readJSON(w, r, &in, 1<<20) {
 		return
 	}
+	preservePrivatePolicy := in.PrivateUpstreamCIDRs == nil
+	if preservePrivatePolicy {
+		private, err := setupPrivatePolicy(m.options.Directory, m.options.PrivateUpstreamCIDRs, m.options.ValidatePolicy)
+		if err != nil {
+			jsonError(w, 409, "NETWORK_POLICY_RECOVERY_REQUIRED", "อ่านนโยบายปลายทางเดิมไม่สำเร็จ กรุณาตรวจ config หรือกู้คืนข้อมูลสำรองเดิม")
+			return
+		}
+		in.PrivateUpstreamCIDRs = private
+	}
 	if strings.TrimSpace(in.ClientPrivateKeyPEM) == "" {
 		body, err := readBounded(filepath.Join(m.options.Directory, "staged-client-key.pem"), 32<<10)
 		if errors.Is(err, os.ErrNotExist) {
@@ -722,8 +740,8 @@ func (m *Manager) configure(w http.ResponseWriter, r *http.Request, activate boo
 		return
 	}
 	if m.options.ValidatePolicy != nil {
-		if err := m.options.ValidatePolicy(in.ApprovedUpstreams, in.PrivateUpstreamCIDRs); err != nil {
-			jsonError(w, 400, "INVALID_NETWORK_POLICY", "ปลายทางที่อนุญาตหรือ private CIDR ไม่ถูกต้อง")
+		if err := m.options.ValidatePolicy(nil, in.PrivateUpstreamCIDRs); err != nil {
+			jsonError(w, 400, "INVALID_NETWORK_POLICY", "Private CIDR ไม่ถูกต้อง")
 			return
 		}
 	}
@@ -752,6 +770,13 @@ func (m *Manager) configure(w http.ResponseWriter, r *http.Request, activate boo
 		return
 	}
 	defer unlock()
+	if preservePrivatePolicy {
+		latest, err := setupPrivatePolicy(m.options.Directory, m.options.PrivateUpstreamCIDRs, m.options.ValidatePolicy)
+		if err != nil || strings.Join(latest, "\x00") != strings.Join(in.PrivateUpstreamCIDRs, "\x00") {
+			jsonError(w, 409, "STATE_CONFLICT", "นโยบายปลายทางเปลี่ยนระหว่างตั้งค่า กรุณาโหลดใหม่และตรวจสอบอีกครั้ง")
+			return
+		}
+	}
 	key, err = m.inputKey(in, true)
 	if err != nil {
 		jsonError(w, 409, "RECOVERY_REQUIRED", err.Error())
@@ -762,7 +787,12 @@ func (m *Manager) configure(w http.ResponseWriter, r *http.Request, activate boo
 		jsonError(w, 503, "SETUP_UNAVAILABLE", "เตรียมบัญชีผู้ดูแลไม่สำเร็จ")
 		return
 	}
-	cfg.PublicURL, cfg.TrustedProxyCIDRs, cfg.ApprovedUpstreams, cfg.PrivateUpstreamCIDRs = in.PublicURL, in.TrustedProxyCIDRs, in.ApprovedUpstreams, in.PrivateUpstreamCIDRs
+	legacy, err := setupLegacyDestinations(m.options.Directory, m.options.LegacyApprovedUpstreams)
+	if err != nil {
+		jsonError(w, 409, "DESTINATION_RECOVERY_REQUIRED", "อ่านข้อมูลปลายทางเดิมไม่สำเร็จ กรุณากู้คืน config เดิม")
+		return
+	}
+	cfg.PublicURL, cfg.TrustedProxyCIDRs, cfg.ApprovedUpstreams, cfg.PrivateUpstreamCIDRs = in.PublicURL, in.TrustedProxyCIDRs, legacy, in.PrivateUpstreamCIDRs
 	if m.options.SetupEnabled != nil {
 		settings := m.options.WebPolicy.Settings()
 		cfg.WebAccess = &settings

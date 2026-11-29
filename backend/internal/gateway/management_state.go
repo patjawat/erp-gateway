@@ -30,9 +30,8 @@ func managementFingerprint(p *upstreamPolicy, proxies []string) string {
 	}
 	sort.Strings(trusted)
 	body, _ := json.Marshal(struct {
-		Bases            map[string]string
 		Private, Proxies []string
-	}{p.bases, private, trusted})
+	}{private, trusted})
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:])
 }

@@ -42,7 +42,7 @@ type Config struct {
 	CookieSecure          bool
 	AllowHTTPUpstream     bool
 	TrustedProxyCIDRs     []string
-	ApprovedUpstreams     []string
+	ApprovedUpstreams     []string // Legacy input used only for the first destination-proof migration.
 	PrivateUpstreamCIDRs  []string
 	GatewayClientCert     *tls.Certificate
 	HospitalServerRoots   *x509.CertPool
@@ -88,7 +88,7 @@ func New(config Config) (*Server, error) {
 	if config.GatewayClientCert != nil && config.AllowHTTPUpstream {
 		return nil, errors.New("Gateway client identity requires HTTPS upstreams")
 	}
-	policy, err := newUpstreamPolicy(config.ApprovedUpstreams, config.PrivateUpstreamCIDRs, config.AllowHTTPUpstream)
+	policy, err := newUpstreamPolicy(nil, config.PrivateUpstreamCIDRs, config.AllowHTTPUpstream)
 	if err != nil {
 		return nil, err
 	}
@@ -118,6 +118,9 @@ func New(config Config) (*Server, error) {
 			return nil, errors.New("invalid trusted proxy CIDR")
 		}
 		s.proxies = append(s.proxies, network)
+	}
+	if err := config.Store.migrateHospitalDestinations(context.Background(), config.ApprovedUpstreams); err != nil {
+		return nil, fmt.Errorf("prepare hospital destinations: %w", err)
 	}
 	return s, nil
 }
@@ -398,15 +401,31 @@ func (s *Server) hospitalStatus(w http.ResponseWriter, r *http.Request) {
 	}{h.Hospital, true})
 }
 
+// validURL checks syntax only; it never authorizes an upstream request.
 func (s *Server) validURL(value string) (*url.URL, error) {
 	return parseUpstreamURL(value, s.config.AllowHTTPUpstream)
 }
 
 func (s *Server) upstream(ctx context.Context, h Hospital, method, path, token string, body []byte) (*http.Response, error) {
-	base, err := s.egress.approvedURL(h.Code, h.APIURL)
+	h, base, err := s.destinationFor(ctx, h, false)
 	if err != nil {
 		return nil, err
 	}
+	return s.hospitalRequest(ctx, h, base, method, path, token, body)
+}
+
+// The only non-active destination request is an authenticated Admin's explicit
+// connection test. Keep its method, path and credential scope fixed here.
+func (s *Server) probeHospitalStatus(ctx context.Context, h Hospital) (*http.Response, error) {
+	h, base, err := s.destinationFor(ctx, h, true)
+	if err != nil {
+		return nil, err
+	}
+	return s.hospitalRequest(ctx, h, base, http.MethodGet, "/api/status", "", nil)
+}
+
+// Callers must obtain h and base from destinationFor before entering this helper.
+func (s *Server) hospitalRequest(ctx context.Context, h Hospital, base *url.URL, method, path, token string, body []byte) (*http.Response, error) {
 	key, err := s.config.Store.decrypt("hospital:"+h.ID, h.key)
 	if err != nil {
 		return nil, err
@@ -596,13 +615,12 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) (Hospital, st
 	return h, token, true
 }
 func (s *Server) stillActive(w http.ResponseWriter, r *http.Request, h Hospital) bool {
-	current, err := s.config.Store.hospital(r.Context(), "id", h.ID)
-	if err != nil {
-		unavailable(w)
-		return false
-	}
-	if !active(current) {
-		disabled(w)
+	if _, _, err := s.destinationFor(r.Context(), h, false); err != nil {
+		if errors.Is(err, errDisabled) {
+			disabled(w)
+		} else {
+			upstreamUnavailable(w)
+		}
 		return false
 	}
 	return true

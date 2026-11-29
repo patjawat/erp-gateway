@@ -190,6 +190,9 @@ func validateRecoveryPayload(p RecoveryPayload, validatePolicy func([]string, []
 }
 
 func validateRecoveryPayloadWithPolicy(p RecoveryPayload, validatePolicy func([]string, []string) error, policy webtransport.Policy) ([]byte, error) {
+	if err := validateDeprecatedDestinations(p.Config.ApprovedUpstreams); err != nil {
+		return nil, err
+	}
 	if p.Version != 1 || p.Config.Version != 1 || p.Config.AdminUsername == "" || p.Config.AdminUsername != strings.TrimSpace(p.Config.AdminUsername) || len(p.Config.AdminUsername) > 100 || strings.ContainsAny(p.Config.AdminUsername, "\r\n\t") || p.Config.PasswordIterations != passwordIterations {
 		return nil, errors.New("invalid recovery administrator configuration")
 	}
