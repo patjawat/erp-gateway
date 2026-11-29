@@ -54,6 +54,10 @@ docker compose up -d --no-build --pull never gateway
 
 หยุดด้วย `docker compose stop` ข้อมูลคงอยู่ใน volumes เก็บ volumes และ encryption key เดิมไว้เมื่อต้องอัปเกรด
 
+## Build และเริ่ม Gateway อัตโนมัติด้วย Jenkins
+
+`Jenkinsfile` ใช้ source จาก `main` เพื่อ build image รวม Angular/Go แล้วให้ Compose เดิมบนเซิร์ฟเวอร์เปลี่ยนเฉพาะ service `gateway` และตรวจสุขภาพ โดยเก็บ `.env`, project และ volumes เดิมไว้ ดู [การตั้ง job และ push webhook](deploy/jenkins/README.md) สำหรับ `jenkins.hospital-erp.org` หาก webhook ยังไม่พร้อม ให้กด Build Now ใน job `gateway-main` เพื่อรัน source ล่าสุดจาก `main`
+
 ## เปิด/ปิด Setup และอัปเกรดระบบเดิม
 
 ```env
