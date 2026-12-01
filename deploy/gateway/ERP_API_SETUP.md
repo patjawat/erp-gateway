@@ -8,7 +8,7 @@
 
 ## 1. เตรียมค่าใน ERP
 
-ตั้งค่าใน `.env` ที่ ERP โหลดอยู่จริง เช่น `source/dansai/.env` หรือ `.env` ข้าง `docker-compose.yml` ตามชุดติดตั้งเดิม ให้ PHP ได้รับค่าจริง ไม่ใช่ `.env` ของ Gateway และไม่ใช่ `.env.example` ของซอร์สโมดูล API ตารางนี้บอกว่าค่าใดต้องตรงกัน:
+ตั้งค่าใน `.env` ที่ ERP โหลดอยู่จริง เช่น `source/demo/.env` หรือ `.env` ข้าง `docker-compose.yml` ตามชุดติดตั้งเดิม ให้ PHP ได้รับค่าจริง ไม่ใช่ `.env` ของ Gateway และไม่ใช่ `.env.example` ของซอร์สโมดูล API ตารางนี้บอกว่าค่าใดต้องตรงกัน:
 
 | ค่า | ใส่อะไร |
 |---|---|
@@ -108,13 +108,13 @@ rtk docker network inspect <ชื่อ-network> --format '{{range .IPAM.Config
 
 ### วิธีที่ 1: ตั้งค่าใน .env เดิม แล้วสร้างไฟล์ Nginx
 
-ในหน้า Gateway เลือก **สร้างเองทีละไฟล์** ตรวจพาธหน่วยงานและเครื่องเป้าหมายให้ตรงเซิร์ฟเวอร์จริง ขั้นนี้ไม่ต้องรอ CA, SPKI, รหัสหน่วยงาน หรือ IP และไม่ต้องมีซอร์ส ERP/PHP CLI ตัวอย่างใช้ `/home/cpherp/web-server/source/dansai`
+ในหน้า Gateway เลือก **สร้างเองทีละไฟล์** ตรวจพาธหน่วยงานและเครื่องเป้าหมายให้ตรงเซิร์ฟเวอร์จริง ขั้นนี้ไม่ต้องรอ CA, SPKI, รหัสหน่วยงาน หรือ IP และไม่ต้องมีซอร์ส ERP/PHP CLI ตัวอย่างใช้ `/home/cpherp/web-server/source/demo`
 
 1. **เปิด .env เดิมที่ ERP ใช้อยู่** รักษาค่าฐานข้อมูลและค่าอื่นทั้งหมด เช่น:
 
    ```sh
-   [ -f '/home/cpherp/web-server/source/dansai/.env' ] &&
-     nano '/home/cpherp/web-server/source/dansai/.env'
+   [ -f '/home/cpherp/web-server/source/demo/.env' ] &&
+     nano '/home/cpherp/web-server/source/demo/.env'
    ```
 
    หากไม่มีไฟล์นี้ ให้ตรวจ `env_file` ของ Compose เดิมก่อน ไม่สร้าง `.env` อีกชุดเพื่อเก็บ secret ซ้ำ
@@ -134,8 +134,8 @@ rtk docker network inspect <ชื่อ-network> --format '{{range .IPAM.Config
 4. **ตรวจไฟล์ที่สร้าง** โดยไม่แสดงเนื้อหา secret:
 
    ```sh
-   ls -ld '/home/cpherp/web-server/source/dansai/private' \
-     '/home/cpherp/web-server/source/dansai/private/proxy-secret.conf'
+   ls -ld '/home/cpherp/web-server/source/demo/private' \
+     '/home/cpherp/web-server/source/demo/private/proxy-secret.conf'
    ```
 
    โฟลเดอร์ต้องเป็น `drwx------` (`700`) และไฟล์เป็น `-rw-------` (`600`) ให้เฉพาะบัญชี deployment/Nginx ที่จำเป็นอ่านและผ่านโฟลเดอร์ได้
@@ -172,7 +172,7 @@ rtk docker network inspect <ชื่อ-network> --format '{{range .IPAM.Config
 
 ### ไฟล์และข้อมูลเดิม
 
-สำหรับ host Nginx ใช้ `source/dansai/.env` เป็นแหล่งตั้งค่า secret เพียงแห่งเดียว และสร้าง `source/dansai/private/proxy-secret.conf` เป็นไฟล์สำหรับ Nginx จากค่านั้น โฟลเดอร์ private ใหม่ใช้สิทธิ์ `0700` และไฟล์ `0600` คอนฟิก Nginx เป็นไฟล์ตัวอย่างใหม่ให้ปรับรวมกับ server block เดิม รักษา uploads, timeouts และ locations เฉพาะหน่วยงาน
+สำหรับ host Nginx ใช้ `source/demo/.env` เป็นแหล่งตั้งค่า secret เพียงแห่งเดียว และสร้าง `source/demo/private/proxy-secret.conf` เป็นไฟล์สำหรับ Nginx จากค่านั้น โฟลเดอร์ private ใหม่ใช้สิทธิ์ `0700` และไฟล์ `0600` คอนฟิก Nginx เป็นไฟล์ตัวอย่างใหม่ให้ปรับรวมกับ server block เดิม รักษา uploads, timeouts และ locations เฉพาะหน่วยงาน
 
 สคริปต์ใช้ไฟล์ Nginx เดิมต่อเมื่อค่าและสิทธิ์ถูกต้อง ไม่สุ่ม secret ใหม่ตอนรันซ้ำ และหยุดเมื่อพบข้อมูลขัดกันหรือพาธไม่ปลอดภัย อย่าลบ private เดิมเพื่อให้รันผ่าน เก็บไฟล์ deployment ไว้นอก Git หาก Nginx เป็น container ให้ mount แบบ `:ro` และกำหนด owner/group ให้บัญชี Nginx อ่านและผ่านโฟลเดอร์ได้เฉพาะที่จำเป็น
 
@@ -182,7 +182,7 @@ rtk docker network inspect <ชื่อ-network> --format '{{range .IPAM.Config
 
 ## 3. แก้ไฟล์ Nginx ใน /etc/nginx/sites-available
 
-ทำบนเครื่อง **host Nginx** ที่รับ HTTPS ของ ERP อยู่แล้ว ตัวอย่างใช้ด่านซ้าย (`dansai`) ที่ publish พอร์ต `11447:8080` ผู้ใช้ `erp-production --profile api` ใช้ template ของ Compose ตามข้อ 4
+ทำบนเครื่อง **host Nginx** ที่รับ HTTPS ของ ERP อยู่แล้ว ตัวอย่างใช้ `demo` ที่ publish พอร์ต `11447:8080` ผู้ใช้ `erp-production --profile api` ใช้ template ของ Compose ตามข้อ 4
 
 ### 3.1 หาไฟล์ของโดเมน ERP
 
@@ -195,10 +195,10 @@ sudo ls -l /etc/nginx/sites-enabled/
 
 ### 3.2 สำรองแล้วเปิดไฟล์เดิม
 
-เปลี่ยน `dansai.conf` เป็นชื่อจริงที่พบ รันใน Terminal เดียวกันเพื่อใช้ค่า `site_file` และ `backup_file` ในขั้นต่อไป
+เปลี่ยน `demo.conf` เป็นชื่อจริงที่พบ รันใน Terminal เดียวกันเพื่อใช้ค่า `site_file` และ `backup_file` ในขั้นต่อไป
 
 ```sh
-site_file=/etc/nginx/sites-available/dansai.conf
+site_file=/etc/nginx/sites-available/demo.conf
 backup_file="/root/nginx-backup/$(basename "$site_file").$(date '+%Y%m%d-%H%M%S').bak"
 sudo test -f "$site_file" &&
   sudo mkdir -p -m 700 /root/nginx-backup &&
@@ -206,13 +206,62 @@ sudo test -f "$site_file" &&
   sudoedit "$site_file"
 ```
 
-### 3.3 รวม config Gateway เข้า HTTPS block เดิม
+### 3.3 เลือกวิธีแก้ HTTPS block เดิม
+
+แก้ใน `server { ... }` ที่รับ HTTPS ของโดเมน ERP จริง เก็บ `listen`, `server_name`, ใบ HTTPS, upload limits, timeouts และ `location /` เดิม แล้วเลือกทำวิธีใดวิธีหนึ่งด้านล่าง
+
+#### วิธี A: คอนฟิกเองทีละขั้น
+
+ตัวอย่างนี้ใช้ Nginx บน host เดียวกับ `demo` ที่ publish `11447:8080` ให้แทนพาธตัวอย่างด้วยตำแหน่งจริงที่ Nginx อ่านได้
+
+1. **ให้ Nginx ตรวจใบรับรอง client ของ Gateway** วางบรรทัดต่อไปนี้ในระดับ `server` นอก `location` ใช้ public CA ที่ลงนามใบ client ของ Gateway ส่วน `ssl_certificate` และ `ssl_certificate_key` เดิมยังใช้กับ HTTPS ของเว็บ
+
+   ```nginx
+   ssl_client_certificate /home/cpherp/web-server/source/demo/certs/gateway-client-ca.crt.pem;
+   ssl_verify_client optional;
+   ssl_verify_depth 2;
+   ```
+
+   ค่า `optional` ให้ผู้ใช้ทั่วไปเข้าเว็บ ERP ได้โดยไม่ต้องส่งใบ client ขั้นที่ 3 จะบังคับใบ client สำหรับเส้นทาง API
+
+2. **ส่ง headers ที่ ERP ต้องตรวจ** วางบรรทัดต่อไปนี้ในระดับ `server` เดียวกัน ถ้ามี header ชื่อเดียวกันอยู่แล้ว ให้ปรับบรรทัดเดิม ส่วน `include` ให้ชี้ไปยัง `proxy-secret.conf` ที่ตรวจได้ `MATCH`
+
+   ```nginx
+   proxy_cache off;
+   proxy_set_header Host $host;
+   proxy_set_header X-Real-IP $remote_addr;
+   proxy_set_header X-Forwarded-For $remote_addr;
+   proxy_set_header X-Forwarded-Proto $scheme;
+   proxy_set_header X-ERP-TLS-Verify $ssl_client_verify;
+   proxy_set_header X-ERP-TLS-Cert $ssl_client_escaped_cert;
+   include /home/cpherp/web-server/source/demo/private/proxy-secret.conf;
+   ```
+
+   ถ้า `location` ที่ส่งเข้า ERP มี `proxy_set_header` ของตัวเอง ให้รวมชุด headers และ `include` ของ proxy secret ใน `location` นั้นด้วย เพราะ Nginx จะใช้ headers จากระดับนั้นแทนชุดใน `server` ถ้า `location` ที่ส่งเข้า ERP เปิด cache ไว้ ให้เปลี่ยนเป็น `proxy_cache off;` ตรวจ `location /` ด้วย เพราะ ERP อาจรับ API ผ่าน query routing ที่นั่น
+
+3. **บังคับใบ client ที่เส้นทาง API แล้วส่งเข้า ERP** วางสอง `location` นี้ในระดับเดียวกับ `location /` ถ้ามีอยู่แล้วให้แก้ block ที่ตรงกัน ใช้ปลายทาง ERP เดิม และเก็บ `proxy_pass` แบบไม่มี `/` ต่อท้ายเพื่อส่ง URI เดิม
+
+   ```nginx
+   location = /api {
+       if ($ssl_client_verify != SUCCESS) { return 403; }
+       proxy_pass http://127.0.0.1:11447;
+   }
+
+   location ^~ /api/ {
+       if ($ssl_client_verify != SUCCESS) { return 403; }
+       proxy_pass http://127.0.0.1:11447;
+   }
+   ```
+
+บันทึกไฟล์ แล้วทำข้อ 3.4 และข้อ 4
+
+#### วิธี B: คัดลอก config จาก Gateway
 
 1. ใน Gateway ไปที่ **ตั้งค่า → คู่มือตั้งค่า ERP API** กรอกโดเมน ERP จริงและพอร์ต `11447` จากนั้นเปิด **ปรับที่อยู่ ERP และพาธไฟล์** ใช้ที่อยู่ ERP `127.0.0.1` สำหรับ Nginx บน host เดียวกับ Docker ERP แล้วตรวจพาธเต็มของ public CA ของ Gateway และ `private/proxy-secret.conf` ให้ตรงกับไฟล์ที่ Nginx อ่านได้ ใช้ไฟล์ proxy secret เดิมที่ตรวจได้ `MATCH`
-2. เปิด **ตั้งค่า Nginx เดิม → คัดลอก config Nginx** จาก config ที่คัดลอก ให้นำ `ssl_client_certificate`, `ssl_verify_client optional`, `ssl_verify_depth`, ชุด proxy headers และบรรทัด `include` สำหรับ proxy secret ไปรวมใน `server { ... }` HTTPS เดิม รักษา `listen`, `server_name`, ใบ HTTPS, upload limits, timeouts และ `location /` ที่ใช้อยู่
-3. เพิ่มหรือปรับ `location = /api` และ `location ^~ /api/` ตาม config ที่คัดลอก ทั้งสองต้องตรวจ `$ssl_client_verify` และส่งต่อด้วย `proxy_pass http://127.0.0.1:11447;` โดยคง URI เดิม หากมี location สำหรับ API อยู่แล้ว ให้แก้ block ที่ตรงกันเพียงครั้งเดียว
+2. เปิด **ตั้งค่า Nginx เดิม → คัดลอก config Nginx** แล้วรวมส่วน client CA, proxy headers, `include` ของ proxy secret และสอง `location` สำหรับ API เข้าใน HTTPS block เดิมตามตำแหน่งในวิธี A
+3. ตรวจว่า `location` ที่กำหนด headers เองได้รับชุด headers และ `include` ของ proxy secret ครบตามวิธี A ข้อ 2 แล้วบันทึกไฟล์
 
-Nginx ต้องส่ง `X-ERP-TLS-Verify`, `X-ERP-TLS-Cert` และ `X-ERP-Proxy-Secret` ในทุก `location` ที่ proxy เข้า ERP รวมถึง `location /` ที่อาจรับ query routing ของ API หาก location ตั้ง `proxy_set_header` เอง ให้รวมชุด headers และ `include` สำหรับ proxy secret ไว้ใน location นั้นด้วย และคง `proxy_cache off` สำหรับคำขอ API ตาม config ที่คัดลอก
+### 3.4 เปิดใช้ไฟล์ถ้ายังไม่อยู่ใน sites-enabled
 
 ถ้าไฟล์เปิดใช้ผ่าน `sites-enabled` อยู่แล้ว ไปข้อ 4 ได้เลย สำหรับไฟล์ที่ยังไม่เปิดใช้ ให้ตรวจว่า `nginx.conf` โหลด `sites-enabled` และโดเมนนี้ไม่มีไฟล์ที่เปิดใช้อยู่แล้ว จากนั้นสร้าง symlink ครั้งเดียว
 
@@ -236,7 +285,7 @@ sudo systemctl reload nginx
 
 ถ้าเครื่องจัดการ Nginx ด้วยวิธีอื่น หรือรัน Nginx ใน container ให้ตรวจและ reload ผ่าน service เดิมของเครื่องนั้น แล้วเปิดหน้าเว็บ ERP ผ่านโดเมนจริงและทดสอบ API จาก Gateway ตามขั้นตอนด้านล่าง ถ้า Gateway ยังรายงานปัญหา trusted proxy ให้ตรวจ IP ของ Nginx ที่ PHP เห็นตามข้อ 1 เพราะอาจต่างจาก `127.0.0.1` หลัง Docker NAT
 
-**ถ้าต้องย้อนกลับ** ให้คืนไฟล์จากข้อ 3.2 แล้วทำขั้นตรวจและ reload อีกครั้ง หากเพิ่งเปิดใช้ไฟล์ในข้อ 3.3 ให้เอาออกเฉพาะ symlink ที่เพิ่งเพิ่ม
+**ถ้าต้องย้อนกลับ** ให้คืนไฟล์จากข้อ 3.2 แล้วทำขั้นตรวจและ reload อีกครั้ง หากเพิ่งเปิดใช้ไฟล์ในข้อ 3.4 ให้เอาออกเฉพาะ symlink ที่เพิ่งเพิ่ม
 
 ```sh
 sudo cp -p -- "$backup_file" "$site_file"
