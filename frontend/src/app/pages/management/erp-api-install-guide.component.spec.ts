@@ -14,6 +14,7 @@ import { GatewayApi } from "../../core/api.service";
 import type { ProxyPeerResponse } from "./management.models";
 
 const installHTML = readFileSync(resolve(process.cwd(), "src/app/pages/management/erp-api-install-guide.component.html"), "utf8");
+const privateHTML = readFileSync(resolve(process.cwd(), "src/app/pages/management/erp-api-private-guide.component.html"), "utf8");
 const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
 let trust: GatewayClientTrust;
 let fingerprint: string;
@@ -53,9 +54,10 @@ function mockApi() {
   return { authenticated: signal(true), post: vi.fn().mockRejectedValue(new Error("โหลด Nginx และ ERP config ก่อนตรวจหา IP")) };
 }
 
-async function render(ready = true, https = false, api = mockApi()) {
+async function render(ready = true, https = false, api = mockApi(), method: "manual" | "script" = "script") {
   await resolveComponentResources(async (url) => {
     if (url.endsWith("erp-api-install-guide.component.html")) return installHTML;
+    if (url.endsWith("erp-api-private-guide.component.html")) return privateHTML;
     throw new Error("Unexpected component resource: " + url);
   });
   await TestBed.configureTestingModule({ imports: [ErpApiInstallGuideComponent], providers: [{ provide: GatewayApi, useValue: api }] }).compileComponents();
@@ -63,6 +65,7 @@ async function render(ready = true, https = false, api = mockApi()) {
   fixture.componentRef.setInput("config", configuration(https));
   fixture.componentRef.setInput("trust", ready ? trust : null);
   fixture.componentRef.setInput("fingerprint", ready ? fingerprint : "");
+  fixture.componentInstance.selectMethod(method);
   fixture.detectChanges();
   return fixture;
 }
@@ -84,6 +87,60 @@ function scriptButton(element: HTMLElement) {
 }
 
 describe("copyable ERP API installation guide", () => {
+  it("offers manual private-file steps before any Gateway identity or hospital inputs are ready", async () => {
+    const api = mockApi();
+    const fixture = await render(false, false, api, "manual");
+    fixture.componentRef.setInput("busy", true);
+    fixture.detectChanges();
+    const element: HTMLElement = fixture.nativeElement;
+    expect(element.querySelector<HTMLInputElement>('input[value="manual"]')?.checked).toBe(true);
+    const manual = element.querySelector("gw-erp-api-private-guide")!;
+    expect(manual.textContent).toContain("proxy.env");
+    expect(manual.textContent).toContain("proxy-secret.conf");
+    expect(manual.querySelectorAll("ol > li").length).toBeGreaterThanOrEqual(4);
+    expect(manual.compareDocumentPosition(element.querySelector('[id$="-hospitalCode"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(element.querySelector('[id$="-script"]')).toBeNull();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it("shares deployment choices between methods and uses the existing Compose secret owner", async () => {
+    const fixture = await render(false, false, mockApi(), "manual");
+    input(fixture, "role", "nginx", true);
+    expect(fixture.nativeElement.querySelector("gw-erp-api-private-guide").textContent).toContain("proxy-secret.conf");
+    fixture.componentInstance.selectMethod("script");
+    fixture.detectChanges();
+    expect(fixture.componentInstance.draft().role).toBe("nginx");
+    expect(fixture.nativeElement.querySelector("gw-erp-api-private-guide")).toBeNull();
+    fixture.componentInstance.selectMethod("manual");
+    fixture.detectChanges();
+    expect(fixture.componentInstance.draft().role).toBe("nginx");
+    input(fixture, "deployment", "compose-api", true);
+    expect(fixture.nativeElement.querySelector("gw-erp-api-private-guide")).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain(".env เดิม");
+    expect(fixture.nativeElement.textContent).toContain("Nginx template เดิม");
+  });
+
+  it("preserves shared settings and a verified peer when switching creation methods", async () => {
+    const api = mockApi();
+    api.post.mockResolvedValue(peer());
+    const fixture = await render(true, false, api);
+    vi.useFakeTimers();
+    fillERP(fixture);
+    await vi.advanceTimersByTimeAsync(351);
+    fixture.componentInstance.selectMethod("manual");
+    fixture.detectChanges();
+    await vi.advanceTimersByTimeAsync(351);
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(fixture.componentInstance.draft().hospitalCode).toBe("01234");
+    expect(fixture.componentInstance.draft().trustedProxyCidrs).toBe("172.18.0.1/32");
+    expect(fixture.nativeElement.querySelector('[id$="-trustedProxyCidrs"]').value).toBe("172.18.0.1/32");
+    fixture.componentInstance.selectMethod("script");
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[id$="-hospitalCode"]').value).toBe("01234");
+    await vi.advanceTimersByTimeAsync(351);
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
   it("prepares files without asking for an IP and automatically fills a verified exact peer after debounce", async () => {
     const api = mockApi();
     api.post.mockResolvedValue(peer());

@@ -2,6 +2,7 @@ import { Component, Input, OnDestroy, computed, effect, inject, signal, untracke
 import { GatewayApi } from "../../core/api.service";
 import { errorMessage, type ProxyPeerResponse } from "./management.models";
 import { buildErpApiConfig, defaultErpApiConfigDraft } from "./erp-api-config";
+import { ErpApiPrivateGuideComponent } from "./erp-api-private-guide.component";
 import {
   buildErpApiInstall,
   defaultErpApiInstallDraft,
@@ -20,6 +21,7 @@ interface PeerRequest {
 @Component({
   selector: "gw-erp-api-install-guide",
   standalone: true,
+  imports: [ErpApiPrivateGuideComponent],
   templateUrl: "./erp-api-install-guide.component.html",
   styles: [`
     :host { display: block; min-width: 0; margin-block: 24px; border-top: 1px solid var(--border); padding-top: 20px; }
@@ -39,6 +41,11 @@ interface PeerRequest {
     code { overflow-wrap: anywhere; }
     .discovery-action { justify-self: start; }
     .peer-status { font-weight: 400; margin: 0; }
+    .creation-method { display: flex; flex-wrap: wrap; gap: 12px 24px; border: 0; margin: 16px 0; padding: 0; }
+    .creation-method legend { margin-bottom: 8px; font-weight: 600; }
+    .creation-method label { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+    .creation-method input { accent-color: var(--accent); }
+    .creation-method input:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
   `],
 })
 export class ErpApiInstallGuideComponent implements OnDestroy {
@@ -53,6 +60,7 @@ export class ErpApiInstallGuideComponent implements OnDestroy {
   private readonly currentTrust = signal<GatewayClientTrust | null>(null);
   private readonly currentFingerprint = signal("");
   private readonly currentBusy = signal(false);
+  readonly currentConfiguration = this.currentConfig.asReadonly();
   @Input({ required: true }) set config(value: ReturnType<typeof buildErpApiConfig>) {
     this.currentConfig.set(value);
     this.feedback.set("");
@@ -76,6 +84,7 @@ export class ErpApiInstallGuideComponent implements OnDestroy {
   get busy(): boolean { return this.currentBusy(); }
   readonly controlPrefix = `erp-api-install-${++installSequence}`;
   readonly draft = signal(defaultErpApiInstallDraft());
+  readonly method = signal<"manual" | "script">("manual");
   readonly generated = computed(() => buildErpApiInstall(this.currentConfig(), this.draft(), this.currentTrust(), this.currentFingerprint()));
   readonly feedback = signal("");
   readonly peerLoading = signal(false);
@@ -91,6 +100,12 @@ export class ErpApiInstallGuideComponent implements OnDestroy {
     const errors = this.generated().errors;
     return [errors.config, errors.trust, errors.fingerprint, errors.transport].filter((value): value is string => !!value);
   });
+
+  selectMethod(method: "manual" | "script"): void {
+    this.method.set(method);
+    this.feedback.set("");
+    this.scheduleDiscovery();
+  }
 
   constructor() {
     effect(() => {

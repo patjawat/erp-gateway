@@ -1,6 +1,12 @@
 <section [attr.aria-labelledby]="controlPrefix + '-heading'">
   <h3 [id]="controlPrefix + '-heading'">สร้างไฟล์บนเซิร์ฟเวอร์</h3>
-  <p>กรอกข้อมูลของชุดติดตั้ง แล้วคัดลอกสคริปต์ไปวางใน Terminal ของเซิร์ฟเวอร์นั้นได้เลย สคริปต์สร้างไฟล์ในเครื่องที่รัน โดยไม่ต้องมีซอร์ส ERP หรือ PHP CLI</p>
+  <p>เลือกสร้าง private เองทีละไฟล์ หรือใช้สคริปต์เตรียมไฟล์บนเซิร์ฟเวอร์ ทำเพียงวิธีเดียว โดยใช้พาธจากข้อมูลชุดติดตั้งด้านบน</p>
+
+  <fieldset class="creation-method">
+    <legend>วิธีสร้างไฟล์</legend>
+    <label><input type="radio" [name]="controlPrefix + '-method'" value="manual" [checked]="method() === 'manual'" (change)="selectMethod('manual')" />สร้างเองทีละไฟล์</label>
+    <label><input type="radio" [name]="controlPrefix + '-method'" value="script" [checked]="method() === 'script'" (change)="selectMethod('script')" />ใช้สคริปต์สร้างไฟล์</label>
+  </fieldset>
 
   <div class="form-grid install-fields">
     <label class="field" [for]="controlPrefix + '-deployment'">
@@ -12,7 +18,7 @@
     </label>
     @if (draft().deployment === 'host-nginx') {
     <label class="field" [for]="controlPrefix + '-role'">
-      เครื่องที่จะนำสคริปต์ไปรัน
+      เครื่องที่กำลังตั้งค่า
       <select [id]="controlPrefix + '-role'" [value]="draft().role" (change)="roleInput($event)" [attr.aria-describedby]="controlPrefix + '-role-help'">
         <option value="combined">เครื่องที่มีทั้ง Nginx และ ERP</option>
         <option value="erp">เครื่อง ERP แยกจาก Nginx</option>
@@ -21,6 +27,19 @@
       <span class="help" [id]="controlPrefix + '-role-help'">เลือกตามเครื่องที่สร้างไฟล์ Gateway อยู่คนละเครื่องได้ตามปกติ</span>
     </label>
     }
+  </div>
+
+  @if (method() === 'manual') {
+    @if (draft().deployment === 'host-nginx') {
+      <gw-erp-api-private-guide [config]="currentConfiguration()" [role]="draft().role" />
+    } @else {
+      <p>ใช้ erp-production profile api: ตั้ง ERP_API_PROXY_SECRET ใน .env เดิมของชุดติดตั้ง แล้วใช้ Nginx template เดิม ไม่ต้องสร้าง private/proxy.env หรือ proxy-secret.conf เพิ่ม</p>
+    }
+  }
+
+  <h4>ขั้นถัดไป: ตั้งค่า ERP และตรวจการเชื่อมต่อ</h4>
+  <p>หลังเตรียม private แล้ว กรอกค่าร่วมด้านล่างเพื่อนำไปเพิ่มในไฟล์เดิม ทั้งสองวิธีใช้ค่าชุดเดียวกัน</p>
+  <div class="form-grid install-fields">
     @if (draft().role !== 'nginx') {
     <label class="field" [for]="controlPrefix + '-hospitalCode'">
       รหัสหน่วยงาน 5 หลัก
@@ -66,12 +85,15 @@
   }
 
   <p><strong>เครื่องเป้าหมาย:</strong> {{ generated().target || targetDescription() }}</p>
+  @if (method() === 'script') {
+  <p>คัดลอกสคริปต์ไปวางใน Terminal ของเซิร์ฟเวอร์ที่เลือก สคริปต์เตรียมไฟล์โดยไม่ต้องมีซอร์ส ERP หรือ PHP CLI จากนั้นนำค่าที่ได้ไปปรับใน .env, Compose และ Nginx เดิม</p>
   <div class="output-heading">
     <label [for]="controlPrefix + '-script'">สคริปต์สร้างไฟล์บนเซิร์ฟเวอร์</label>
     <button class="button button-primary" type="button" [disabled]="busy || !generated().script" (click)="copy('script', script)">คัดลอกสคริปต์สร้างไฟล์</button>
   </div>
   <textarea #script class="install-output" [id]="controlPrefix + '-script'" readonly wrap="off" spellcheck="false" [value]="busy ? '' : generated().script" placeholder="กรอกข้อมูลและตรวจใบรับรองให้ครบ แล้วสคริปต์จะแสดงที่นี่"></textarea>
   <p class="help">สคริปต์ตรวจเครื่องก่อนเขียน รักษาไฟล์เดิม และรายงานไฟล์ที่สร้างหรือใช้ต่อ คอนฟิก Nginx ที่สร้างเป็นไฟล์ตัวอย่างใหม่สำหรับปรับรวมกับโดเมนเดิม ตรวจผลและสิทธิ์อ่านของ PHP/Nginx ก่อนเปิดใช้งาน</p>
+  }
   <p class="feedback" role="status" aria-live="polite">{{ feedback() }}</p>
 
   @if (draft().role !== 'nginx') {

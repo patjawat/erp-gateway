@@ -10,6 +10,7 @@ import { CertificatesResponse } from "./management.models";
 
 const guideHTML = readFileSync(resolve(process.cwd(), "src/app/pages/management/erp-api-config-guide.component.html"), "utf8");
 const installHTML = readFileSync(resolve(process.cwd(), "src/app/pages/management/erp-api-install-guide.component.html"), "utf8");
+const privateHTML = readFileSync(resolve(process.cwd(), "src/app/pages/management/erp-api-private-guide.component.html"), "utf8");
 const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
 
 function certificates(fingerprint: string | null = "a".repeat(64), status = "valid"): CertificatesResponse {
@@ -50,6 +51,7 @@ afterEach(() => {
 async function renderGuide(api = mockApi()) {
   await resolveComponentResources(async (url) => {
     if (url.endsWith("erp-api-install-guide.component.html")) return installHTML;
+    if (url.endsWith("erp-api-private-guide.component.html")) return privateHTML;
     if (!url.endsWith("erp-api-config-guide.component.html")) throw new Error("Unexpected resource: " + url);
     return guideHTML;
   });

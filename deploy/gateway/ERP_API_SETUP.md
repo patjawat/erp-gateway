@@ -104,9 +104,80 @@ rtk docker network inspect <ชื่อ-network> --format '{{range .IPAM.Config
 
 **ถ้าใช้ `erp-production --profile api`:** วาง public CA ที่ `secrets/api/ca/gateway-client-ca.crt.pem` และใบ HTTPS/key ที่ `secrets/api/tls/fullchain.pem`, `secrets/api/tls/privkey.pem` ตาม mount เดิม ใส่ proxy secret ใน `.env` แห่งเดียวตามข้อ 1 แล้วใช้ template เดิม ไม่ต้องทำขั้นตอน host Nginx ต่อไปนี้
 
-### สร้างไฟล์ตรงบนเซิร์ฟเวอร์ด้วยสคริปต์ที่คัดลอกได้
+### วิธีที่ 1: สร้าง private เองทีละไฟล์
 
-ใน Gateway เปิด **ตั้งค่า → คู่มือตั้งค่า ERP API → สร้างไฟล์บนเซิร์ฟเวอร์** กรอกข้อมูลแล้วกด **คัดลอกสคริปต์สร้างไฟล์** จากนั้นวางใน Terminal ของเครื่องที่ระบุ สคริปต์สร้างไฟล์ในเครื่องนั้นโดยตรง ไม่ต้องมีซอร์ส ERP/PHP CLI ไม่ต้องสร้างไฟล์บน Mac หรือส่งด้วย SCP
+ในหน้า Gateway เลือก **สร้างเองทีละไฟล์** คู่มือใช้พาธและเครื่องเป้าหมายที่เลือกไว้ และเปิดอ่านได้โดยไม่ต้องรอ CA, SPKI, รหัสหน่วยงาน หรือ IP ตัวอย่างนี้ใช้ host Nginx กับ ERP ที่ `/home/cpherp/web-server/source/dansai` ทำบนเซิร์ฟเวอร์ที่ติดตั้งจริง ไม่ต้องมีซอร์ส ERP หรือ PHP CLI
+
+ใช้สำหรับสร้างครั้งแรก หากมีโฟลเดอร์หรือไฟล์เดิมอยู่แล้ว ให้หยุดตรวจและใช้ค่าเดิมต่อ ไม่ลบหรือสุ่ม secret ใหม่เพื่อให้คำสั่งผ่าน หาก `.env` เดิมมี `ERP_API_PROXY_SECRET` อยู่แล้ว ให้ใช้ค่านั้นใน Nginx และข้ามการสร้าง `proxy.env`/เพิ่ม `env_file` ซ้ำ
+
+1. **สร้างโฟลเดอร์ private** ใต้โฟลเดอร์หน่วยงานที่มีอยู่แล้ว:
+
+   ```sh
+   umask 077
+   mkdir -m 700 /home/cpherp/web-server/source/dansai/private
+   ```
+
+   ต้องได้ directory สิทธิ์ `700` คำสั่งไม่ใช้ `-p` เพื่อให้หยุดเมื่อมีปลายทางเดิม ตรวจว่าพาธจริงไม่ผ่าน symlink และใช้บัญชีที่มีสิทธิ์จัดการไฟล์ชุดติดตั้งนี้
+
+2. **เตรียม proxy secret หนึ่งค่า** ใช้ค่าเดิมจาก `.env`, `proxy.env` หรือแหล่งเก็บของผู้ดูแล หากเป็นชุดใหม่ที่ยังไม่มีค่า ให้รันบนเซิร์ฟเวอร์เพียงครั้งเดียว:
+
+   ```sh
+   openssl rand -hex 32
+   ```
+
+   เก็บผล 64 ตัวไว้ในแหล่งเก็บ secrets ของผู้ดูแล ใช้ค่าเดียวกันกับไฟล์ทั้งสองด้าน ไม่สุ่มใหม่ตอนสร้างไฟล์ถัดไป และไม่วาง secret ในหน้า Gateway, Git หรือแชต
+
+3. **สร้าง proxy.env สำหรับ ERP** คำสั่งเตรียมไฟล์ใหม่เป็น `600` แล้วเปิดใน `nano` โดยไม่ทับไฟล์ที่มีอยู่:
+
+   ```sh
+   (umask 077; set -C; command -v nano >/dev/null &&
+     [ ! -L /home/cpherp/web-server/source/dansai/private/proxy.env ] &&
+     : > /home/cpherp/web-server/source/dansai/private/proxy.env) &&
+     nano /home/cpherp/web-server/source/dansai/private/proxy.env
+   ```
+
+   ใส่บรรทัดนี้ โดยแทน `YOUR_PROXY_SECRET` ด้วยค่าจากข้อ 2:
+
+   ```dotenv
+   ERP_API_PROXY_SECRET=YOUR_PROXY_SECRET
+   ```
+
+   บันทึกด้วย `Ctrl+O`, `Enter` แล้วออกด้วย `Ctrl+X` หาก `.env` เดิมเป็นเจ้าของค่านี้ ให้ข้ามไฟล์นี้และรักษา `env_file` เดิม
+
+4. **สร้าง proxy-secret.conf สำหรับ Nginx**:
+
+   ```sh
+   (umask 077; set -C; command -v nano >/dev/null &&
+     [ ! -L /home/cpherp/web-server/source/dansai/private/proxy-secret.conf ] &&
+     : > /home/cpherp/web-server/source/dansai/private/proxy-secret.conf) &&
+     nano /home/cpherp/web-server/source/dansai/private/proxy-secret.conf
+   ```
+
+   ใส่บรรทัดนี้ โดยแทน `YOUR_PROXY_SECRET` ด้วย **ค่าเดียวกับ ERP** รวมเครื่องหมายคำพูดและ `;` ตามตัวอย่าง:
+
+   ```nginx
+   proxy_set_header X-ERP-Proxy-Secret "YOUR_PROXY_SECRET";
+   ```
+
+   บันทึกและออกจาก editor เช่นเดียวกับข้อ 3
+
+5. **ตรวจชื่อไฟล์และสิทธิ์** โดยไม่แสดงเนื้อหา secret:
+
+   ```sh
+   ls -ld /home/cpherp/web-server/source/dansai/private \
+     /home/cpherp/web-server/source/dansai/private/proxy.env \
+     /home/cpherp/web-server/source/dansai/private/proxy-secret.conf
+   ```
+
+   โฟลเดอร์ต้องเป็น `drwx------` (`700`) และไฟล์เป็น `-rw-------` (`600`) หากใช้ `.env` เดิมหรือแยกเครื่อง ให้ตรวจเฉพาะไฟล์ที่สร้างบนเครื่องนั้น ตรวจด้วยว่า secret สองด้านตรงกันและแทนข้อความตัวอย่างครบแล้ว รักษาสิทธิ์อ่านให้บัญชีที่โหลด Compose/Nginx จริง โดยไม่เปิดสิทธิ์ให้ทุกคน
+
+6. **นำไฟล์ไปใช้** เพิ่ม `./source/dansai/private/proxy.env` ใน `env_file` ของ ERP เฉพาะเมื่อไฟล์นี้เป็นเจ้าของ secret และให้ Nginx include พาธจริงของ `proxy-secret.conf` ตาม config เดิม จากนั้นทำขั้น CA, `.env`/Compose และ Nginx ต่อไป การสร้างไฟล์อย่างเดียวยังไม่โหลดค่าเข้าบริการ
+
+**Nginx กับ ERP คนละเครื่อง:** ทำข้อ 1 บนแต่ละเครื่อง ใช้ secret เดียวกันจากแหล่งเก็บของผู้ดูแล จากนั้นสร้างเฉพาะ `proxy.env` บน ERP และเฉพาะ `proxy-secret.conf` บน Nginx ไม่สุ่มคนละค่า และไม่ต้องสร้างไฟล์อีกฝั่งบนเครื่องที่ไม่ได้ใช้ไฟล์นั้น
+
+### วิธีที่ 2: สร้างไฟล์ตรงบนเซิร์ฟเวอร์ด้วยสคริปต์ที่คัดลอกได้
+
+ใน Gateway เปิด **ตั้งค่า → คู่มือตั้งค่า ERP API → สร้างไฟล์บนเซิร์ฟเวอร์ → ใช้สคริปต์สร้างไฟล์** กรอกข้อมูลแล้วกด **คัดลอกสคริปต์สร้างไฟล์** จากนั้นวางใน Terminal ของเครื่องที่ระบุ สคริปต์สร้างไฟล์ในเครื่องนั้นโดยตรง ไม่ต้องมีซอร์ส ERP/PHP CLI ไม่ต้องสร้างไฟล์บน Mac หรือส่งด้วย SCP ไม่ต้องทำวิธีสร้างเองซ้ำ สคริปต์สร้างหรือใช้คู่ไฟล์เดิมที่ตรวจสอบแล้วให้
 
 1. ตรวจโดเมน พอร์ต ที่อยู่ ERP และพาธในส่วน config เดิมให้ตรงเครื่องปลายทาง พาธ CA/secret ของ Nginx กับพาธ CA ภายในคอนเทนเนอร์ ERP อาจต่างกัน
 2. เลือก **ใช้ Nginx เดิม** หรือ **erp-production profile api** แล้วระบุรหัสหน่วยงานจริงและพาธ CA ภายใน ERP ช่อง IP เป็นแบบอ่านอย่างเดียว ระบบจะตรวจผ่านปลายทางที่บันทึกในทะเบียนหน่วยงานเมื่อโดเมนตรงกัน ไม่ต้องกรอก IP หรือส่งกุญแจผ่านเบราว์เซอร์ หากยังไม่มีหน่วยงาน ให้เพิ่ม URL และ Gateway key ที่หน้าหน่วยงานตามเดิมก่อน

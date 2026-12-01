@@ -110,7 +110,7 @@
           <dd>
             <p>กุญแจแยกสำหรับ Nginx → ERP ป้องกันการปลอม headers ผลตรวจใบรับรอง สร้างคนละค่ากับ Gateway key และ token secret และแยกต่อ ERP แต่ละชุด โดยใช้เพียงวิธีที่ตรงกับ deployment:</p>
             <p><strong>ใช้ Nginx ที่จัดให้ใน erp-production:</strong> ใส่ค่าที่สุ่มได้หลัง <code>ERP_API_PROXY_SECRET=</code> ใน <code>.env</code> เดิม Nginx template รับค่าเดียวกันให้อัตโนมัติ ไม่ต้องสร้าง <code>proxy-secret.conf</code> เพิ่มหรือคัดลอก config ด้านบนไปแทน template</p>
-            <p><strong>ใช้ host Nginx เดิม:</strong> ให้ค่าใน ERP ตรงกับ header <code>X-ERP-Proxy-Secret</code> ในไฟล์ <code>proxy-secret.conf</code> ที่ Nginx include ตามพาธด้านบน ใช้ส่วนสร้างไฟล์บนเซิร์ฟเวอร์เพื่อคัดลอกสคริปต์ไปสร้างไฟล์ได้โดยตรง ไม่ต้องสุ่มค่านี้ซ้ำหรือโอนไฟล์จาก Mac</p>
+            <p><strong>ใช้ host Nginx เดิม:</strong> ให้ค่าใน ERP ตรงกับ header <code>X-ERP-Proxy-Secret</code> ในไฟล์ <code>proxy-secret.conf</code> ที่ Nginx include ตามพาธด้านบน ส่วนสร้างไฟล์บนเซิร์ฟเวอร์มีทั้งวิธีสร้างเองทีละไฟล์และวิธีคัดลอกสคริปต์ เลือกทำเพียงวิธีเดียว และใช้ secret เดียวกันทั้งสองไฟล์</p>
             <details>
               <summary>ตัวช่วยเดิมเมื่อเครื่องมีซอร์สและ PHP CLI</summary>
               <p>หากเครื่องเป้าหมายมี workspace <code>erp-platform</code> อยู่แล้ว ยังใช้ตัวช่วยเดิมสร้างคู่ไฟล์ได้ โฟลเดอร์ปลายทางต้องเป็นโฟลเดอร์ใหม่ ไม่ต้องสร้าง <code>private/</code> ล่วงหน้า:</p>
