@@ -28,12 +28,15 @@
       <span class="help" [id]="controlPrefix + '-hospitalCode-help'">ตรงกับทะเบียนใน Gateway รักษาเลขศูนย์นำหน้า</span>
       @if (generated().errors.hospitalCode) { <span class="field-error" [id]="controlPrefix + '-hospitalCode-error'">{{ generated().errors.hospitalCode }}</span> }
     </label>
-    <label class="field" [for]="controlPrefix + '-trustedProxyCidrs'">
-      IP/CIDR ของ Nginx ที่ ERP เห็นจริง
-      <input [id]="controlPrefix + '-trustedProxyCidrs'" type="text" maxlength="2048" autocomplete="off" spellcheck="false" placeholder="เช่น 172.18.0.1/32 เมื่อยืนยัน peer แล้ว" [value]="draft().trustedProxyCidrs" (input)="textInput('trustedProxyCidrs', $event)" [attr.aria-invalid]="!!generated().errors.trustedProxyCidrs" [attr.aria-describedby]="controlPrefix + '-trustedProxyCidrs-help ' + controlPrefix + '-trustedProxyCidrs-error'" />
-      <span class="help" [id]="controlPrefix + '-trustedProxyCidrs-help'">ตรวจ REMOTE_ADDR หรือ access log ของ ERP หลัง NAT/tunnel คั่นหลายค่าด้วย comma ใช้ IP ของ Nginx ที่เชื่อถือได้</span>
-      @if (generated().errors.trustedProxyCidrs) { <span class="field-error" [id]="controlPrefix + '-trustedProxyCidrs-error'">{{ generated().errors.trustedProxyCidrs }}</span> }
-    </label>
+    <div class="field">
+      <label [for]="controlPrefix + '-trustedProxyCidrs'">IP ของ Nginx ที่ ERP ตรวจพบอัตโนมัติ</label>
+      <input [id]="controlPrefix + '-trustedProxyCidrs'" type="text" readonly spellcheck="false" placeholder="ระบบจะตรวจผ่าน Nginx หลังกรอกรหัสหน่วยงาน" [value]="draft().trustedProxyCidrs" [attr.aria-describedby]="controlPrefix + '-trustedProxyCidrs-help'" />
+      <span class="help" [id]="controlPrefix + '-trustedProxyCidrs-help'">ใช้ทะเบียนหน่วยงานและใบรับรอง Gateway เดิม อ่าน IP ที่ ERP เห็นจากคำขอจริง แล้วเติมค่าในชุดตั้งค่าที่คัดลอกให้</span>
+      <button class="button discovery-action" type="button" [disabled]="busy || peerLoading() || !canDiscover()" (click)="retryDiscovery()">ตรวจหา IP อีกครั้ง</button>
+      @if (peerLoading()) { <p class="peer-status" role="status">กำลังตรวจ IP ผ่าน Nginx ไปยัง ERP…</p> }
+      @if (peerError()) { <p class="field-error peer-status" role="alert">{{ peerError() }}</p> }
+      @if (detectedPeer(); as peer) { <p class="help peer-status">ตรวจจาก {{ peer.api_url }} พบ {{ observedPeers().length }} ต้นทาง ใช้เฉพาะ IP ที่ตรวจพบโดยไม่ขยาย subnet</p> }
+    </div>
     <label class="field" [for]="controlPrefix + '-erpCaPath'">
       พาธ CA ภายในคอนเทนเนอร์ ERP
       <input [id]="controlPrefix + '-erpCaPath'" type="text" maxlength="1024" autocomplete="off" spellcheck="false" [readOnly]="draft().deployment === 'compose-api'" [value]="draft().erpCaPath" (input)="textInput('erpCaPath', $event)" [attr.aria-invalid]="!!generated().errors.erpCaPath" [attr.aria-describedby]="controlPrefix + '-erpCaPath-help ' + controlPrefix + '-erpCaPath-error'" />
@@ -42,6 +45,10 @@
     </label>
     }
   </div>
+
+  @if (draft().role !== 'nginx' && !observedPeers().length) {
+  <p>ยังสร้างไฟล์เตรียมติดตั้งได้ก่อนโดยไม่ต้องเดา IP เมื่อ ERP/Nginx โหลด CA, proxy secret และค่าระบุตัวตนแล้ว ให้ตรวจหาอีกครั้ง ระบบจะเติมบรรทัด ERP_API_TRUSTED_PROXY_CIDRS ให้ ส่วน API ปกติยังปฏิเสธคำขอจนกว่าจะตั้งค่าที่ตรวจพบและโหลดค่าเข้า ERP</p>
+  }
 
   @if (draft().role !== 'combined' && draft().deployment === 'host-nginx') {
   <p>เมื่อ Nginx กับ ERP แยกเครื่อง ให้ใช้ proxy secret เดียวกันจากแหล่งเก็บของผู้ดูแล สคริปต์จะถามค่านี้ผ่าน Terminal แบบซ่อนข้อความบนแต่ละเครื่อง ค่า secret ไม่ผ่านหน้านี้ การเชื่อมต่อระหว่างสองเครื่องต้องใช้ HTTPS ที่ตรวจใบรับรอง หรือ tunnel ที่ป้องกันแล้ว</p>

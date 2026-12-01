@@ -154,6 +154,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/api/logout", s.adminLogout)
 	mux.HandleFunc("GET /admin/api/hospitals", s.adminHospitals)
 	mux.HandleFunc("POST /admin/api/hospitals", s.adminAddHospital)
+	mux.HandleFunc("POST /admin/api/hospitals/proxy-peer", s.adminProxyPeer)
 	mux.HandleFunc("PUT /admin/api/hospitals/{id}", s.adminUpdateHospital)
 	mux.HandleFunc("GET /admin/api/hospitals/{id}/attachments", s.adminHospitalAttachments)
 	mux.HandleFunc("POST /admin/api/hospitals/{id}/attachments", s.adminUploadHospitalAttachment)
@@ -366,8 +367,8 @@ func (s *Server) upstream(ctx context.Context, h Hospital, method, path, token s
 	return s.hospitalRequest(ctx, h, base, method, path, token, body)
 }
 
-// The only non-active destination request is an authenticated Admin's explicit
-// connection test. Keep its method, path and credential scope fixed here.
+// Non-active destinations allow only explicit authenticated Admin diagnostics.
+// Keep each diagnostic's method, path and credential scope fixed at its call site.
 func (s *Server) probeHospitalStatus(ctx context.Context, h Hospital) (*http.Response, error) {
 	h, base, err := s.destinationFor(ctx, h, true)
 	if err != nil {

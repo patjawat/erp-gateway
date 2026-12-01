@@ -188,8 +188,9 @@ export function buildErpApiInstall(
   const needsERP = draft.role !== "nginx";
   const needsNginx = draft.deployment === "host-nginx" && draft.role !== "erp";
   if (needsERP && !/^\d{5}$/.test(draft.hospitalCode)) errors.hospitalCode = "กรอกรหัสหน่วยงานจริง 5 หลัก";
-  const trustedCidrs = cidrs(draft.trustedProxyCidrs);
-  if (needsERP && !trustedCidrs) errors.trustedProxyCidrs = "กรอก IP/CIDR ของ Nginx ที่ PHP เห็นจริง คั่นด้วย comma ไม่ใช้ /0";
+  const trustedProxyInput = draft.trustedProxyCidrs.trim();
+  const trustedCidrs = trustedProxyInput ? cidrs(trustedProxyInput) : "";
+  if (needsERP && trustedProxyInput && !trustedCidrs) errors.trustedProxyCidrs = "กรอก IP/CIDR ของ Nginx ที่ PHP เห็นจริง คั่นด้วย comma ไม่ใช้ /0";
   if (needsERP && draft.deployment === "host-nginx" && !absolutePath(draft.erpCaPath)) errors.erpCaPath = "กรอกพาธเต็มของ CA ภายใน ERP container";
   const pin = fingerprint.toLowerCase();
   if (!/^[a-f0-9]{64}$/.test(pin)) errors.fingerprint = "โหลด SPKI ของใบรับรอง Gateway ที่เปิดใช้อยู่ก่อน";
@@ -345,7 +346,10 @@ export function buildErpApiInstall(
     "ERP_API_HOSPITAL_CODE=" + draft.hospitalCode,
     "ERP_API_GATEWAY_CLIENT_CA_FILE=" + caContainerPath,
     "ERP_API_GATEWAY_CLIENT_SPKI_SHA256=" + pin,
-    "ERP_API_TRUSTED_PROXY_CIDRS=" + trustedCidrs,
+    ...(trustedCidrs ? ["ERP_API_TRUSTED_PROXY_CIDRS=" + trustedCidrs] : [
+      "# Gateway will detect the real proxy peer once Nginx and ERP configuration is loaded.",
+      "# Preserve any existing ERP_API_TRUSTED_PROXY_CIDRS; add the verified result before normal API testing.",
+    ]),
     composeAPI
       ? "# Keep ERP_API_PROXY_SECRET in this existing .env; the api template uses it."
       : "# Keep the current proxy-secret owner: existing .env, or proxy.env env_file. Do not define it twice.",
@@ -367,7 +371,8 @@ export function buildErpApiInstall(
     needsERP ? composeAPI ? "docker compose --profile api config --quiet" : "docker compose config --quiet" : "",
     needsNginx ? "# Review " + candidate + " and merge only the intended changes into the existing Nginx server block." : "",
     needsNginx ? "nginx -t" : "",
-    needsERP ? "# Verify PHP REMOTE_ADDR matches the configured Nginx IP/CIDR; verify the CA is readable inside ERP." : "",
+    needsERP ? "# Once Nginx and ERP configuration is loaded, use Gateway automatic proxy-peer discovery before normal API testing." : "",
+    needsERP ? "# Apply the verified peer CIDR without clearing existing trust; verify the CA is readable inside ERP." : "",
     "# No restart, reload, migration, firewall change or package installation is performed by this script.",
   ].filter(Boolean).join("\n");
   const target = composeAPI ? "เครื่องชุดติดตั้ง erp-production ที่ใช้ Compose api"

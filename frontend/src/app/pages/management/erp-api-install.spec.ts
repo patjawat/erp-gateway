@@ -138,6 +138,43 @@ afterAll(() => {
 });
 
 describe("copyable ERP API install scripts", () => {
+  it("prepares local files before proxy-peer discovery without clearing existing trusted CIDRs", () => {
+    const root = sandbox();
+    const original = "DATABASE_URL=keep-me\nERP_API_TRUSTED_PROXY_CIDRS=172.18.0.7/32\n";
+    writeFileSync(join(root, ".env"), original);
+    for (const trustedProxyCidrs of ["", " \t\n"]) {
+      const result = build(root, { trustedProxyCidrs });
+      expect(result.errors).toEqual({});
+      expect(result.script).not.toBe("");
+      expect(result.env).not.toMatch(/^ERP_API_TRUSTED_PROXY_CIDRS=/m);
+      expect(result.env).toContain("Gateway will detect the real proxy peer once Nginx and ERP configuration is loaded");
+      expect(result.env).toContain("Preserve any existing ERP_API_TRUSTED_PROXY_CIDRS");
+      expect(result.checks).toContain("automatic proxy-peer discovery before normal API testing");
+    }
+    const execution = run(build(root, { trustedProxyCidrs: "" }).script);
+    expect(execution.status, execution.stderr).toBe(0);
+    expect(existsSync(join(root, "private/proxy.env"))).toBe(true);
+    expect(existsSync(join(root, "private/proxy-secret.conf"))).toBe(true);
+    expect(existsSync(join(root, "certs/gateway-client-ca.crt.pem"))).toBe(true);
+    expect(readFileSync(join(root, ".env"), "utf8")).toBe(original);
+  });
+
+  it("includes verified proxy peers while retaining support for existing valid CIDR input", () => {
+    const root = sandbox();
+    for (const [input, normalized] of [
+      ["172.18.0.1/32", "172.18.0.1/32"],
+      ["2001:db8::1/128", "2001:db8::1/128"],
+      ["172.18.0.1/32, 2001:db8::2/128", "172.18.0.1/32,2001:db8::2/128"],
+      ["172.18.0.0/24", "172.18.0.0/24"],
+    ]) {
+      const result = build(root, { trustedProxyCidrs: input });
+      expect(result.errors).toEqual({});
+      expect(result.script).not.toBe("");
+      expect(result.env).toContain("ERP_API_TRUSTED_PROXY_CIDRS=" + normalized);
+      expect(result.env).not.toContain("Gateway will detect the real proxy peer");
+    }
+  });
+
   it("creates a matched private pair, readable public CA and literal Nginx candidate; reruns retain them", () => {
     const root = sandbox();
     const result = build(root);
@@ -331,7 +368,7 @@ describe("copyable ERP API install scripts", () => {
     writeFileSync(join(caRoot, "certs/gateway-client-ca.crt.pem"), intermediateTrust.ca_pem!);
     expect(run(build(caRoot).script).status).not.toBe(0);
     expect(existsSync(join(caRoot, "private"))).toBe(false);
-  });
+  }, 15_000); // Five real shell/OpenSSL executions also run under the full-suite CPU load.
 
   it("rejects symlink ancestors/destinations and unsafe private permissions", () => {
     const victim = sandbox();
@@ -375,7 +412,10 @@ describe("copyable ERP API install scripts", () => {
     expect(build(root, {}, { caPath: root + "/$(touch-pwned)" }).script).toBe("");
     expect(build(root, {}, {}, { ...trust, ca_pem: trust.ca_pem + "\nERP_GATEWAY_CA\nid\n" }).script).toBe("");
     for (const value of ["0.0.0.0/0", "::/0", "172.18.0.1;id", "999.1.1.1", "10.0.0.1/33", "10.0.0.1/32\nid"]) {
-      expect(build(root, { trustedProxyCidrs: value }).errors.trustedProxyCidrs).toBeTruthy();
+      const invalid = build(root, { trustedProxyCidrs: value });
+      expect(invalid.errors.trustedProxyCidrs).toBeTruthy();
+      expect(invalid.script).toBe("");
+      expect(invalid.env).toBe("");
     }
     const config = buildErpApiConfig({ ...defaultErpApiConfigDraft(), rootPath: root });
     expect(buildErpApiInstall(config, { ...defaultErpApiInstallDraft(), hospitalCode: "00123", trustedProxyCidrs: "::1/128" }, null, pin).script).toBe("");
