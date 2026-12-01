@@ -57,6 +57,11 @@ function cidrs(value: string): string | null {
   return parts.join(",");
 }
 
+export function trustedProxyEnvLine(value: string): string {
+  const normalized = cidrs(value.trim());
+  return normalized ? "ERP_API_TRUSTED_PROXY_CIDRS=" + normalized : "";
+}
+
 function certificates(value: string | undefined, maximum: number): boolean {
   if (!value || value.length > 65536) return false;
   const blocks = value.trim().match(/-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----/g);
@@ -250,8 +255,8 @@ export function buildErpApiInstall(
   const needsNginx = draft.deployment === "host-nginx" && draft.role !== "erp";
   if (needsERP && !/^\d{5}$/.test(draft.hospitalCode)) errors.hospitalCode = "กรอกรหัสหน่วยงานจริง 5 หลัก";
   const trustedProxyInput = draft.trustedProxyCidrs.trim();
-  const trustedCidrs = trustedProxyInput ? cidrs(trustedProxyInput) : "";
-  if (needsERP && trustedProxyInput && !trustedCidrs) errors.trustedProxyCidrs = "กรอก IP/CIDR ของ Nginx ที่ PHP เห็นจริง คั่นด้วย comma ไม่ใช้ /0";
+  const trustedProxyLine = trustedProxyEnvLine(trustedProxyInput);
+  if (needsERP && trustedProxyInput && !trustedProxyLine) errors.trustedProxyCidrs = "กรอก IP/CIDR ของ Nginx ที่ PHP เห็นจริง คั่นด้วย comma ไม่ใช้ /0";
   if (needsERP && draft.deployment === "host-nginx" && !absolutePath(draft.erpCaPath)) errors.erpCaPath = "กรอกพาธเต็มของ CA ภายใน ERP container";
   const pin = fingerprint.toLowerCase();
   if (!/^[a-f0-9]{64}$/.test(pin)) errors.fingerprint = "โหลด SPKI ของใบรับรอง Gateway ที่เปิดใช้อยู่ก่อน";
@@ -364,8 +369,8 @@ export function buildErpApiInstall(
     "ERP_API_HOSPITAL_CODE=" + draft.hospitalCode,
     "ERP_API_GATEWAY_CLIENT_CA_FILE=" + caContainerPath,
     "ERP_API_GATEWAY_CLIENT_SPKI_SHA256=" + pin,
-    ...(trustedCidrs ? ["ERP_API_TRUSTED_PROXY_CIDRS=" + trustedCidrs] : [
-      "# Run the proxy peer command from the Gateway setup guide after Nginx and ERP configuration is loaded.",
+    ...(trustedProxyLine ? [trustedProxyLine] : [
+      "# Check the proxy peer in the Gateway setup guide after loading Nginx and ERP configuration.",
       "# Preserve any existing ERP_API_TRUSTED_PROXY_CIDRS; add the verified result before normal API testing.",
     ]),
     "# Keep ERP_API_PROXY_SECRET in the existing ERP .env as its only configuration source.",
@@ -384,7 +389,7 @@ export function buildErpApiInstall(
     needsERP ? composeAPI ? "docker compose --profile api config --quiet" : "docker compose config --quiet" : "",
     needsNginx ? "# Review " + candidate + " and merge only the intended changes into the existing Nginx server block." : "",
     needsNginx ? "nginx -t" : "",
-    needsERP ? "# After loading Nginx and ERP, run the proxy peer command from the Gateway setup guide." : "",
+    needsERP ? "# After loading Nginx and ERP, check the proxy peer in the Gateway setup guide." : "",
     needsERP ? "# Apply the verified peer CIDR without clearing existing trust; verify the CA is readable inside ERP." : "",
     "# No restart, reload, migration, firewall change or package installation is performed by this script.",
   ].filter(Boolean).join("\n");

@@ -1,18 +1,26 @@
 import { DOCUMENT } from "@angular/common";
 import { Component, Input, OnDestroy, computed, inject, signal } from "@angular/core";
 import { GatewayApi } from "../../core/api.service";
+import { errorMessage } from "./management.models";
 import { buildErpApiConfig, defaultErpApiConfigDraft } from "./erp-api-config";
 import { ErpApiPrivateGuideComponent } from "./erp-api-private-guide.component";
 import { buildProxyPeerCommand } from "./erp-api-proxy-peer-command";
 import {
   buildErpApiInstall,
   defaultErpApiInstallDraft,
+  trustedProxyEnvLine,
   type ErpApiInstallDraft,
   type GatewayClientTrust,
 } from "./erp-api-install";
 
 let installSequence = 0;
-type CopyKind = "script" | "env" | "compose" | "checks" | "peer";
+type CopyKind = "script" | "env" | "compose" | "checks" | "peer" | "peerEnv";
+interface ProxyPeerResult {
+  hospital_code: string;
+  api_url: string;
+  peer_ip: string;
+  peer_cidr: string;
+}
 const proxyRouteFields = ["domain", "backendHost", "backendScheme", "erpPort"] as const;
 
 @Component({
@@ -40,6 +48,7 @@ const proxyRouteFields = ["domain", "backendHost", "backendScheme", "erpPort"] a
     .peer-steps li { margin-block: 6px; }
     .peer-command { min-height: 8rem; }
     .peer-input { margin-top: 12px; }
+    .peer-env-line { min-height: 3rem; resize: vertical; }
     .creation-method { display: flex; flex-wrap: wrap; gap: 12px 24px; border: 0; margin: 16px 0; padding: 0; }
     .creation-method legend { margin-bottom: 8px; font-weight: 600; }
     .creation-method label { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
@@ -50,6 +59,7 @@ const proxyRouteFields = ["domain", "backendHost", "backendScheme", "erpPort"] a
 export class ErpApiInstallGuideComponent implements OnDestroy {
   private readonly api = inject(GatewayApi);
   private destroyed = false;
+  private peerRevision = 0;
   private readonly origin = inject(DOCUMENT).location?.origin ?? "";
   private readonly currentConfig = signal(buildErpApiConfig({ ...defaultErpApiConfigDraft(), domain: "" }));
   private readonly currentTrust = signal<GatewayClientTrust | null>(null);
@@ -58,7 +68,8 @@ export class ErpApiInstallGuideComponent implements OnDestroy {
   readonly currentConfiguration = this.currentConfig.asReadonly();
   @Input({ required: true }) set config(value: ReturnType<typeof buildErpApiConfig>) {
     const previous = this.currentConfig().values;
-    if (this.draft().trustedProxyCidrs && proxyRouteFields.some((field) => previous[field] !== value.values[field])) {
+    if (proxyRouteFields.some((field) => previous[field] !== value.values[field])) {
+      this.invalidatePeer();
       this.draft.update((draft) => ({ ...draft, trustedProxyCidrs: "" }));
     }
     this.currentConfig.set(value);
@@ -82,11 +93,19 @@ export class ErpApiInstallGuideComponent implements OnDestroy {
   readonly method = signal<"manual" | "script">("manual");
   readonly generated = computed(() => buildErpApiInstall(this.currentConfig(), this.draft(), this.currentTrust(), this.currentFingerprint()));
   readonly feedback = signal("");
+  readonly peerChecking = signal(false);
+  readonly peerError = signal("");
+  readonly peerEnvLine = computed(() => trustedProxyEnvLine(this.draft().trustedProxyCidrs));
   readonly hasSecureOrigin = this.origin.startsWith("https://");
-  readonly peerCommand = computed(() => {
+  readonly peerRequest = computed(() => {
     const config = this.currentConfig();
     const draft = this.draft();
-    return draft.role === "nginx" || config.errors.domain ? "" : buildProxyPeerCommand(this.origin, config.values.domain, draft.hospitalCode);
+    if (draft.role === "nginx" || config.errors.domain || !/^\d{5}$/.test(draft.hospitalCode)) return null;
+    return { hospital_code: draft.hospitalCode, expected_domain: config.values.domain };
+  });
+  readonly peerCommand = computed(() => {
+    const request = this.peerRequest();
+    return request ? buildProxyPeerCommand(this.origin, request.expected_domain, request.hospital_code) : "";
   });
   readonly targetDescription = computed(() => this.draft().deployment === "compose-api"
     ? "เครื่องชุดติดตั้ง erp-production ที่มี docker-compose.yml"
@@ -103,12 +122,18 @@ export class ErpApiInstallGuideComponent implements OnDestroy {
   }
 
   textInput(field: "hospitalCode" | "erpCaPath" | "trustedProxyCidrs", event: Event): void {
-    this.setField(field, (event.target as HTMLInputElement).value);
+    const input = event.target as HTMLInputElement;
+    const value = field === "trustedProxyCidrs"
+      ? input.value.trim().replace(/^ERP_API_TRUSTED_PROXY_CIDRS\s*=\s*/, "")
+      : input.value;
+    if (value !== input.value) input.value = value;
+    this.setField(field, value);
   }
 
   deploymentInput(event: Event): void {
     const deployment = (event.target as HTMLSelectElement).value;
     if (deployment !== "host-nginx" && deployment !== "compose-api") return;
+    if (deployment !== this.draft().deployment) this.invalidatePeer();
     this.draft.update((draft) => ({
       ...draft, deployment, role: "combined",
       trustedProxyCidrs: deployment === draft.deployment ? draft.trustedProxyCidrs : "",
@@ -125,6 +150,9 @@ export class ErpApiInstallGuideComponent implements OnDestroy {
   }
 
   setField<K extends keyof ErpApiInstallDraft>(key: K, value: ErpApiInstallDraft[K]): void {
+    if ((key === "hospitalCode" || key === "role" || key === "trustedProxyCidrs") && this.draft()[key] !== value) {
+      this.invalidatePeer();
+    }
     this.draft.update((draft) => ({
       ...draft, [key]: value,
       ...(key === "hospitalCode" && value !== draft.hospitalCode ? { trustedProxyCidrs: "" } : {}),
@@ -132,8 +160,40 @@ export class ErpApiInstallGuideComponent implements OnDestroy {
     this.feedback.set("");
   }
 
+  private invalidatePeer(): void {
+    this.peerRevision++;
+    this.peerError.set("");
+  }
+
+  async detectPeer(): Promise<void> {
+    const request = this.peerRequest();
+    if (this.destroyed || this.hasSecureOrigin || this.peerChecking() || !request || !this.api.authenticated()) return;
+    const revision = this.peerRevision;
+    const isCurrent = () => !this.destroyed && this.api.authenticated() && revision === this.peerRevision;
+    this.peerChecking.set(true);
+    this.peerError.set("");
+    try {
+      const result = await this.api.post<ProxyPeerResult>("hospitals/proxy-peer", request);
+      if (!isCurrent()) return;
+      const url = new URL(result.api_url);
+      const bits = typeof result.peer_ip === "string" && result.peer_ip.includes(":") ? 128 : 32;
+      if (result.hospital_code !== request.hospital_code || url.hostname !== request.expected_domain
+        || typeof result.peer_ip !== "string" || result.peer_ip.length > 45
+        || result.peer_cidr !== result.peer_ip + "/" + bits || !trustedProxyEnvLine(result.peer_cidr)) {
+        this.peerError.set("ผลตรวจไม่ตรงกับหน่วยงานหรือ IP ที่คาดไว้ กรุณาตรวจใหม่");
+        return;
+      }
+      this.setField("trustedProxyCidrs", result.peer_cidr);
+    } catch (error) {
+      if (isCurrent()) this.peerError.set(errorMessage(error));
+    } finally {
+      if (!this.destroyed) this.peerChecking.set(false);
+    }
+  }
+
   private copyValue(kind: CopyKind): string {
     if (kind === "peer") return this.peerCommand();
+    if (kind === "peerEnv") return this.draft().role === "nginx" ? "" : this.peerEnvLine();
     return this.busy ? "" : this.generated()[kind];
   }
 
@@ -150,7 +210,8 @@ export class ErpApiInstallGuideComponent implements OnDestroy {
         env: "คัดลอกค่า .env แล้ว นำไปเพิ่มในไฟล์เดิมตามคำแนะนำ",
         compose: "คัดลอกส่วนของ Compose แล้ว นำไปปรับ service เดิมตามคำแนะนำ",
         checks: "คัดลอกคำสั่งตรวจแล้ว รันบนเครื่องหรือ container ที่ระบุ",
-        peer: "คัดลอกคำสั่งตรวจ IP แล้ว วางใน Terminal และนำ CIDR ที่ได้มากรอก",
+        peer: "คัดลอกคำสั่งตรวจ IP แล้ว วางใน Terminal เพื่อรับบรรทัด .env",
+        peerEnv: "คัดลอกบรรทัดแล้ว วางใน .env ของ ERP",
       };
       this.feedback.set(message[kind]);
     } catch {

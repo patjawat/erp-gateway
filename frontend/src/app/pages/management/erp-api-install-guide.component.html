@@ -59,28 +59,40 @@
   @if (draft().role !== 'nginx') {
   <section [attr.aria-labelledby]="controlPrefix + '-peer-heading'">
     <h4 [id]="controlPrefix + '-peer-heading'"><code>ERP_API_TRUSTED_PROXY_CIDRS</code></h4>
-    <p>ใช้ IP ต้นทางที่ ERP เห็นเมื่อ Nginx ส่งคำขอเข้า ERP คำสั่งจะให้ Gateway เรียกตรวจผ่าน Nginx แล้วอ่าน <code>REMOTE_ADDR</code> จาก ERP</p>
+    <p>ค่านี้มาจาก <code>REMOTE_ADDR</code> ที่ ERP เห็นเมื่อ Gateway ส่งคำขอผ่าน Nginx</p>
     <ol class="peer-steps">
       <li>บันทึกโดเมน HTTPS และ Gateway key ของหน่วยงานในทะเบียน แล้วโหลด CA, proxy secret และ config ใน ERP/Nginx ก่อน ช่อง CIDR เว้นว่างไว้ได้ระหว่างนี้</li>
-      <li>คัดลอกคำสั่งไปวางใน Terminal บนเซิร์ฟเวอร์ที่เข้าถึง Gateway ทาง HTTPS และมี <code>python3</code> แล้วเข้าสู่ระบบด้วยบัญชีผู้ดูแล Gateway รหัสผ่านจะถูกซ่อนขณะพิมพ์</li>
-      <li>วางผล เช่น <code>172.18.0.1/32</code> ด้านล่าง เปิด <strong>ค่าที่ต้องเพิ่มใน .env และ Compose เดิม</strong> แล้วนำบรรทัด CIDR ไปตั้งใน <code>.env</code> ของ ERP จากนั้น recreate เฉพาะ service ERP ก่อนทดสอบ</li>
+      @if (hasSecureOrigin) {
+      <li>กด <strong>คัดลอกคำสั่งตรวจ IP</strong> แล้ววางใน Terminal ที่มี <code>python3</code> และเข้าถึง Gateway ทาง HTTPS ใช้บัญชีผู้ดูแล Gateway เมื่อ Terminal ถาม แล้ววางผลในช่องด้านล่าง</li>
+      } @else {
+      <li>กด <strong>ตรวจ IP จาก Gateway</strong> ผลจะแสดงด้านล่างโดยใช้เซสชันผู้ดูแลที่เปิดหน้านี้อยู่</li>
+      }
+      <li>คัดลอกบรรทัด <code>ERP_API_TRUSTED_PROXY_CIDRS=...</code> ไปใส่ <code>.env</code> ของ ERP แล้ว recreate เฉพาะ service ERP ก่อนทดสอบ</li>
     </ol>
-    @if (!hasSecureOrigin) {
-    <p class="help">เปิดหน้าตั้งค่า Gateway ผ่าน HTTPS เพื่อคัดลอกคำสั่งเข้าสู่ระบบจาก Terminal หากใช้ HTTP ใน LAN ให้อ่าน IP ต้นทางจาก access log ของ ERP สำหรับคำขอที่ผ่าน Nginx</p>
-    } @else if (!peerCommand()) {
-    <p class="help">กรอกโดเมน ERP และรหัสหน่วยงาน 5 หลักด้านบนเพื่อสร้างคำสั่ง</p>
+    @if (!peerRequest()) {
+    <p class="help">กรอกโดเมน ERP และรหัสหน่วยงาน 5 หลักด้านบนก่อนตรวจ IP</p>
     }
+    @if (hasSecureOrigin) {
     <button class="button" type="button" [disabled]="!peerCommand()" (click)="copy('peer', peerOutput)">คัดลอกคำสั่งตรวจ IP</button>
     <details>
       <summary>ดูคำสั่งตรวจ IP</summary>
       <textarea #peerOutput class="install-output peer-command" [id]="controlPrefix + '-peer-command'" aria-label="คำสั่งตรวจ IP จาก Terminal" readonly wrap="off" spellcheck="false" [value]="peerCommand()"></textarea>
     </details>
+    } @else {
+    <button class="button" type="button" [disabled]="!peerRequest() || peerChecking()" (click)="detectPeer()">{{ peerChecking() ? 'กำลังตรวจ IP…' : 'ตรวจ IP จาก Gateway' }}</button>
+    @if (peerError()) { <p class="field-error" role="alert">{{ peerError() }}</p> }
+    }
     <label class="field peer-input" [for]="controlPrefix + '-trustedProxyCidrs'">
       IP/CIDR ของ Nginx ที่ตรวจได้
       <input [id]="controlPrefix + '-trustedProxyCidrs'" type="text" autocomplete="off" maxlength="1600" spellcheck="false" placeholder="วางผล เช่น 172.18.0.1/32" [value]="draft().trustedProxyCidrs" (input)="textInput('trustedProxyCidrs', $event)" [attr.aria-invalid]="!!generated().errors.trustedProxyCidrs" [attr.aria-describedby]="controlPrefix + '-trustedProxyCidrs-help' + (generated().errors.trustedProxyCidrs ? ' ' + controlPrefix + '-trustedProxyCidrs-error' : '')" />
       <span class="help" [id]="controlPrefix + '-trustedProxyCidrs-help'">ถ้ามีหลาย Nginx ให้ใส่ผลที่ตรวจได้คั่นด้วย comma</span>
       @if (generated().errors.trustedProxyCidrs) { <span class="field-error" [id]="controlPrefix + '-trustedProxyCidrs-error'">{{ generated().errors.trustedProxyCidrs }}</span> }
     </label>
+    <div class="output-heading">
+      <label [for]="controlPrefix + '-peer-env-line'">บรรทัดสำหรับ .env ของ ERP</label>
+      <button class="button" type="button" [disabled]="!peerEnvLine()" (click)="copy('peerEnv', peerEnvOutput)">คัดลอกบรรทัด .env</button>
+    </div>
+    <textarea #peerEnvOutput class="install-output peer-env-line" [id]="controlPrefix + '-peer-env-line'" readonly wrap="off" spellcheck="false" rows="1" [value]="peerEnvLine()" placeholder="ตรวจ IP หรือวางผลด้านบน"></textarea>
   </section>
   }
 

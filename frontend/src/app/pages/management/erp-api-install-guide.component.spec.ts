@@ -81,6 +81,19 @@ function scriptButton(element: HTMLElement) {
   return [...element.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes("คัดลอกสคริปต์สร้างไฟล์"))!;
 }
 
+function gatewayPeerButton(element: HTMLElement) {
+  return [...element.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.trim() === "ตรวจ IP จาก Gateway")!;
+}
+
+function peerResult(overrides: Partial<{ hospital_code: string; api_url: string; peer_ip: string; peer_cidr: string }> = {}) {
+  return { hospital_code: "01234", api_url: "https://demo.hospital-erp.org", peer_ip: "172.18.0.1", peer_cidr: "172.18.0.1/32", ...overrides };
+}
+
+async function settle(fixture: Awaited<ReturnType<typeof render>>) {
+  await fixture.whenStable();
+  fixture.detectChanges();
+}
+
 describe("copyable ERP API installation guide", () => {
   it("offers manual private-file steps before any Gateway identity or hospital inputs are ready", async () => {
     const api = mockApi();
@@ -157,6 +170,97 @@ describe("copyable ERP API installation guide", () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
+  it("checks through the current Gateway session only on click and offers the complete .env line", async () => {
+    const api = mockApi();
+    api.post.mockResolvedValue(peerResult());
+    const fixture = await render(true, false, api);
+    fillERP(fixture);
+    vi.useFakeTimers();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(api.post).not.toHaveBeenCalled();
+    expect(fixture.nativeElement.querySelector('[id$="-peer-command"]')).toBeNull();
+    expect(fixture.nativeElement.textContent).not.toContain("access log");
+    const button = gatewayPeerButton(fixture.nativeElement);
+    expect(button).toBeDefined();
+    expect(button.disabled).toBe(false);
+    button.click();
+    await vi.advanceTimersByTimeAsync(0);
+    fixture.detectChanges();
+    expect(api.post).toHaveBeenCalledExactlyOnceWith("hospitals/proxy-peer", { hospital_code: "01234", expected_domain: "demo.hospital-erp.org" });
+    expect(api.authenticated()).toBe(true);
+    expect(fixture.nativeElement.querySelector('[id$="-trustedProxyCidrs"]').value).toBe("172.18.0.1/32");
+    const output = fixture.nativeElement.querySelector('[id$="-peer-env-line"]') as HTMLTextAreaElement;
+    expect(output.readOnly).toBe(true);
+    expect(output.value).toBe("ERP_API_TRUSTED_PROXY_CIDRS=172.18.0.1/32");
+    expect(fixture.componentInstance.generated().env).toContain(output.value);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const copyLine = [...(fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>("button")].find((control) => control.textContent?.trim() === "คัดลอกบรรทัด .env")!;
+    expect(copyLine.disabled).toBe(false);
+    copyLine.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("ERP_API_TRUSTED_PROXY_CIDRS=172.18.0.1/32");
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it("accepts a complete .env assignment pasted into the CIDR field", async () => {
+    const api = mockApi();
+    const fixture = await render(true, false, api);
+    fillERP(fixture);
+    input(fixture, "trustedProxyCidrs", "ERP_API_TRUSTED_PROXY_CIDRS=172.18.0.1/32,2001:db8::4/128");
+    const line = "ERP_API_TRUSTED_PROXY_CIDRS=172.18.0.1/32,2001:db8::4/128";
+    expect(fixture.componentInstance.generated().errors).toEqual({});
+    expect(fixture.componentInstance.generated().env).toContain(line);
+    expect(fixture.nativeElement.querySelector('[id$="-peer-env-line"]').value).toBe(line);
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  for (const invalid of [
+    { hospital_code: "54321" },
+    { api_url: "https://other.example.org" },
+    { api_url: "https://demo.hospital-erp.org.attacker.example" },
+    { peer_cidr: "172.18.0.1/24" },
+    { peer_cidr: "0.0.0.0/0" },
+    { peer_ip: "999.1.1.1", peer_cidr: "999.1.1.1/32" },
+  ]) {
+    it("rejects a Gateway peer response that does not match the selected exact route: " + JSON.stringify(invalid), async () => {
+      const api = mockApi();
+      api.post.mockResolvedValue(peerResult(invalid));
+      const fixture = await render(true, false, api);
+      fillERP(fixture);
+      gatewayPeerButton(fixture.nativeElement).click();
+      await settle(fixture);
+      expect(api.post).toHaveBeenCalledTimes(1);
+      expect(fixture.componentInstance.draft().trustedProxyCidrs).toBe("");
+      expect(fixture.nativeElement.querySelector('[id$="-peer-env-line"]').value).toBe("");
+      expect(fixture.nativeElement.querySelector('[role="alert"]')?.textContent).toBeTruthy();
+      expect(api.authenticated()).toBe(true);
+    });
+  }
+
+  for (const context of ["hospital", "domain", "backend"] as const) {
+    it("ignores a late Gateway result when the " + context + " changes during the request", async () => {
+      const api = mockApi();
+      let finish!: (value: ReturnType<typeof peerResult>) => void;
+      api.post.mockReturnValue(new Promise<ReturnType<typeof peerResult>>((resolve) => { finish = resolve; }));
+      const fixture = await render(true, false, api);
+      fillERP(fixture);
+      gatewayPeerButton(fixture.nativeElement).click();
+      expect(api.post).toHaveBeenCalledTimes(1);
+      if (context === "hospital") input(fixture, "hospitalCode", "54321");
+      else fixture.componentRef.setInput("config", buildErpApiConfig({
+        ...defaultErpApiConfigDraft(), rootPath: "/srv/erp/dansai",
+        ...(context === "domain" ? { domain: "other.example.org" } : { backendHost: "127.0.0.2" }),
+      }));
+      finish(peerResult());
+      await settle(fixture);
+      expect(fixture.componentInstance.draft().trustedProxyCidrs).toBe("");
+      expect(fixture.nativeElement.querySelector('[id$="-peer-env-line"]').value).toBe("");
+      expect(api.post).toHaveBeenCalledTimes(1);
+      expect(api.authenticated()).toBe(true);
+    });
+  }
+
   it("keeps bootstrap files available with a blank CIDR and never emits a clearing assignment", async () => {
     const api = mockApi();
     const fixture = await render(true, false, api);
@@ -167,8 +271,8 @@ describe("copyable ERP API installation guide", () => {
       expect(fixture.componentInstance.generated().errors).toEqual({});
       expect(scriptButton(fixture.nativeElement).disabled).toBe(false);
       expect(fixture.componentInstance.generated().env).not.toMatch(/^ERP_API_TRUSTED_PROXY_CIDRS=/m);
-      expect(fixture.componentInstance.generated().env).toContain("# Run the proxy peer command from the Gateway setup guide after Nginx and ERP configuration is loaded.");
       expect(fixture.componentInstance.generated().env).toContain("Preserve any existing ERP_API_TRUSTED_PROXY_CIDRS");
+      expect(fixture.nativeElement.querySelector('[id$="-peer-env-line"]').value).toBe("");
     }
     expect(api.post).not.toHaveBeenCalled();
   });
@@ -185,6 +289,7 @@ describe("copyable ERP API installation guide", () => {
       expect(fixture.componentInstance.generated().env).toBe("");
       expect(fixture.componentInstance.generated().script).toBe("");
       expect(scriptButton(fixture.nativeElement).disabled).toBe(true);
+      expect(fixture.nativeElement.querySelector('[id$="-peer-env-line"]').value).toBe("");
     }
   });
 
@@ -208,7 +313,7 @@ describe("copyable ERP API installation guide", () => {
     });
   }
 
-  it("offers an editable CIDR field before certificate loading finishes but blocks the command on HTTP", async () => {
+  it("offers an editable CIDR field before certificate loading finishes and the Gateway action on HTTP", async () => {
     const api = mockApi();
     const fixture = await render(false, false, api);
     fixture.componentRef.setInput("busy", true);
@@ -220,10 +325,9 @@ describe("copyable ERP API installation guide", () => {
     expect(fixture.componentInstance.draft().trustedProxyCidrs).toBe("2001:db8::4/128");
     expect(fixture.componentInstance.peerCommand()).toBe("");
     const command = fixture.nativeElement.querySelector('[id$="-peer-command"]') as HTMLTextAreaElement;
-    expect(command).not.toBeNull();
-    expect(command.value).toBe("");
-    const copyCommand = [...(fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes("คัดลอกคำสั่งตรวจ IP"))!;
-    expect(copyCommand.disabled).toBe(true);
+    expect(command).toBeNull();
+    expect(gatewayPeerButton(fixture.nativeElement)).toBeDefined();
+    expect([...(fixture.nativeElement as HTMLElement).querySelectorAll("button")].some((button) => button.textContent?.includes("คัดลอกคำสั่งตรวจ IP"))).toBe(false);
     fixture.componentRef.setInput("trust", trust);
     fixture.componentRef.setInput("fingerprint", fingerprint);
     fixture.componentRef.setInput("busy", false);
@@ -291,6 +395,8 @@ describe("copyable ERP API installation guide", () => {
     expect(fixture.componentInstance.generated().script).toContain("proxy_ssl_verify on");
     expect((fixture.nativeElement as HTMLElement).querySelector('[id$="-trustedProxyCidrs"]')).toBeNull();
     expect((fixture.nativeElement as HTMLElement).querySelector('[id$="-peer-command"]')).toBeNull();
+    expect((fixture.nativeElement as HTMLElement).querySelector('[id$="-peer-env-line"]')).toBeNull();
+    expect(gatewayPeerButton(fixture.nativeElement)).toBeUndefined();
   });
 
   it("removes copyable output while identity is refreshing and rejects a stale clipboard result", async () => {

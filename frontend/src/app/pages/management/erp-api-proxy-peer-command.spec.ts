@@ -123,10 +123,10 @@ describe("terminal proxy-peer discovery command", () => {
 
   it.each([
     ["ready", "172.18.0.1/32"], ["ipv6", "2001:db8::12/128"], ["mapped-ipv6", "::ffff:172.18.0.1/128"],
-  ])("prints only the verified exact host CIDR for %s and closes its admin session", (scenario, cidr) => {
+  ])("prints the .env line with the verified exact host CIDR for %s and closes its admin session", (scenario, cidr) => {
     const result = run(scenario);
     expect(result.status).toBe(0);
-    expect(result.stdout).toBe(cidr + "\n");
+    expect(result.stdout).toBe("ERP_API_TRUSTED_PROXY_CIDRS=" + cidr + "\n");
     expect(result.stderr).toBe("");
     expect(result.calls).toEqual(["/admin/api/login", "/admin/api/hospitals/proxy-peer", "/admin/api/logout"]);
   });
@@ -159,7 +159,7 @@ describe("terminal proxy-peer discovery command", () => {
   it("retains a verified result if logout cannot be confirmed and clears RAM cookies", () => {
     const result = run("logout-fails");
     expect(result.status).toBe(0);
-    expect(result.stdout).toBe("172.18.0.1/32\n");
+    expect(result.stdout).toBe("ERP_API_TRUSTED_PROXY_CIDRS=172.18.0.1/32\n");
     expect(result.stderr).toContain("Could not confirm Gateway logout");
     expect(result.stderr).not.toContain("secret server body");
   });

@@ -135,7 +135,7 @@ def discover():
         cookies.clear()
 
 try:
-    print(discover())
+    print("ERP_API_TRUSTED_PROXY_CIDRS=" + discover())
 except KeyboardInterrupt:
     print("Cancelled.", file=sys.stderr)
     sys.exit(130)

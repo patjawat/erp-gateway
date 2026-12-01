@@ -149,9 +149,9 @@ describe("copyable ERP API install scripts", () => {
       expect(result.errors).toEqual({});
       expect(result.script).not.toBe("");
       expect(result.env).not.toMatch(/^ERP_API_TRUSTED_PROXY_CIDRS=/m);
-      expect(result.env).toContain("# Run the proxy peer command from the Gateway setup guide after Nginx and ERP configuration is loaded.");
+      expect(result.env).toContain("# Check the proxy peer in the Gateway setup guide after loading Nginx and ERP configuration.");
       expect(result.env).toContain("Preserve any existing ERP_API_TRUSTED_PROXY_CIDRS");
-      expect(result.checks).toContain("# After loading Nginx and ERP, run the proxy peer command from the Gateway setup guide.");
+      expect(result.checks).toContain("# After loading Nginx and ERP, check the proxy peer in the Gateway setup guide.");
     }
     const execution = run(build(root, { trustedProxyCidrs: "" }).script);
     expect(execution.status, execution.stderr).toBe(0);
@@ -173,7 +173,7 @@ describe("copyable ERP API install scripts", () => {
       expect(result.errors).toEqual({});
       expect(result.script).not.toBe("");
       expect(result.env).toContain("ERP_API_TRUSTED_PROXY_CIDRS=" + normalized);
-      expect(result.env).not.toContain("# Run the proxy peer command from the Gateway setup guide after Nginx and ERP configuration is loaded.");
+      expect(result.env).not.toContain("# Check the proxy peer in the Gateway setup guide after loading Nginx and ERP configuration.");
     }
   });
 
