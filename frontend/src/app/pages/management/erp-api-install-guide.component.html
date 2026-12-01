@@ -1,0 +1,95 @@
+<section [attr.aria-labelledby]="controlPrefix + '-heading'">
+  <h3 [id]="controlPrefix + '-heading'">สร้างไฟล์บนเซิร์ฟเวอร์</h3>
+  <p>กรอกข้อมูลของชุดติดตั้ง แล้วคัดลอกสคริปต์ไปวางใน Terminal ของเซิร์ฟเวอร์นั้นได้เลย สคริปต์สร้างไฟล์ในเครื่องที่รัน โดยไม่ต้องมีซอร์ส ERP หรือ PHP CLI</p>
+
+  <div class="form-grid install-fields">
+    <label class="field" [for]="controlPrefix + '-deployment'">
+      วิธีติดตั้ง Nginx
+      <select [id]="controlPrefix + '-deployment'" [value]="draft().deployment" (change)="deploymentInput($event)">
+        <option value="host-nginx">ใช้ Nginx เดิม</option>
+        <option value="compose-api">ใช้ erp-production profile api</option>
+      </select>
+    </label>
+    @if (draft().deployment === 'host-nginx') {
+    <label class="field" [for]="controlPrefix + '-role'">
+      เครื่องที่จะนำสคริปต์ไปรัน
+      <select [id]="controlPrefix + '-role'" [value]="draft().role" (change)="roleInput($event)" [attr.aria-describedby]="controlPrefix + '-role-help'">
+        <option value="combined">เครื่องที่มีทั้ง Nginx และ ERP</option>
+        <option value="erp">เครื่อง ERP แยกจาก Nginx</option>
+        <option value="nginx">เครื่อง Nginx แยกจาก ERP</option>
+      </select>
+      <span class="help" [id]="controlPrefix + '-role-help'">เลือกตามเครื่องที่สร้างไฟล์ Gateway อยู่คนละเครื่องได้ตามปกติ</span>
+    </label>
+    }
+    @if (draft().role !== 'nginx') {
+    <label class="field" [for]="controlPrefix + '-hospitalCode'">
+      รหัสหน่วยงาน 5 หลัก
+      <input [id]="controlPrefix + '-hospitalCode'" type="text" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="รหัสจริงของหน่วยงาน" [value]="draft().hospitalCode" (input)="textInput('hospitalCode', $event)" [attr.aria-invalid]="!!generated().errors.hospitalCode" [attr.aria-describedby]="controlPrefix + '-hospitalCode-help ' + controlPrefix + '-hospitalCode-error'" />
+      <span class="help" [id]="controlPrefix + '-hospitalCode-help'">ตรงกับทะเบียนใน Gateway รักษาเลขศูนย์นำหน้า</span>
+      @if (generated().errors.hospitalCode) { <span class="field-error" [id]="controlPrefix + '-hospitalCode-error'">{{ generated().errors.hospitalCode }}</span> }
+    </label>
+    <label class="field" [for]="controlPrefix + '-trustedProxyCidrs'">
+      IP/CIDR ของ Nginx ที่ ERP เห็นจริง
+      <input [id]="controlPrefix + '-trustedProxyCidrs'" type="text" maxlength="2048" autocomplete="off" spellcheck="false" placeholder="เช่น 172.18.0.1/32 เมื่อยืนยัน peer แล้ว" [value]="draft().trustedProxyCidrs" (input)="textInput('trustedProxyCidrs', $event)" [attr.aria-invalid]="!!generated().errors.trustedProxyCidrs" [attr.aria-describedby]="controlPrefix + '-trustedProxyCidrs-help ' + controlPrefix + '-trustedProxyCidrs-error'" />
+      <span class="help" [id]="controlPrefix + '-trustedProxyCidrs-help'">ตรวจ REMOTE_ADDR หรือ access log ของ ERP หลัง NAT/tunnel คั่นหลายค่าด้วย comma ใช้ IP ของ Nginx ที่เชื่อถือได้</span>
+      @if (generated().errors.trustedProxyCidrs) { <span class="field-error" [id]="controlPrefix + '-trustedProxyCidrs-error'">{{ generated().errors.trustedProxyCidrs }}</span> }
+    </label>
+    <label class="field" [for]="controlPrefix + '-erpCaPath'">
+      พาธ CA ภายในคอนเทนเนอร์ ERP
+      <input [id]="controlPrefix + '-erpCaPath'" type="text" maxlength="1024" autocomplete="off" spellcheck="false" [readOnly]="draft().deployment === 'compose-api'" [value]="draft().erpCaPath" (input)="textInput('erpCaPath', $event)" [attr.aria-invalid]="!!generated().errors.erpCaPath" [attr.aria-describedby]="controlPrefix + '-erpCaPath-help ' + controlPrefix + '-erpCaPath-error'" />
+      <span class="help" [id]="controlPrefix + '-erpCaPath-help'">ใช้ปลายทางของ volume mount ที่ PHP อ่านได้ พาธ CA ด้านบนเป็นตำแหน่งที่ Nginx ใช้</span>
+      @if (generated().errors.erpCaPath) { <span class="field-error" [id]="controlPrefix + '-erpCaPath-error'">{{ generated().errors.erpCaPath }}</span> }
+    </label>
+    }
+  </div>
+
+  @if (draft().role !== 'combined' && draft().deployment === 'host-nginx') {
+  <p>เมื่อ Nginx กับ ERP แยกเครื่อง ให้ใช้ proxy secret เดียวกันจากแหล่งเก็บของผู้ดูแล สคริปต์จะถามค่านี้ผ่าน Terminal แบบซ่อนข้อความบนแต่ละเครื่อง ค่า secret ไม่ผ่านหน้านี้ การเชื่อมต่อระหว่างสองเครื่องต้องใช้ HTTPS ที่ตรวจใบรับรอง หรือ tunnel ที่ป้องกันแล้ว</p>
+  }
+  @if (draft().deployment === 'compose-api') {
+  <p>ใช้ CA mount, .env และ template ของ erp-production เดิม ตั้งโฟลเดอร์ติดตั้ง ERP ด้านบนให้เป็นโฟลเดอร์ที่มี docker-compose.yml และตั้ง ERP_API_PROXY_SECRET ใน .env เดิมก่อนรัน สคริปต์จะใช้ค่านั้นต่อและไม่สร้าง private/include ซ้ำ</p>
+  }
+  @if (busy) {
+  <p role="status">กำลังตรวจข้อมูลใบรับรอง Gateway ที่เปิดใช้อยู่…</p>
+  } @else if (generalErrors().length) {
+  <ul class="requirements field-error" aria-live="polite">
+    @for (message of generalErrors(); track $index) { <li>{{ message }}</li> }
+  </ul>
+  @if (generated().errors.trust) { <p><a href="/admin/certificates">ตรวจใบรับรอง Gateway และ chain ที่หน้าใบรับรอง</a></p> }
+  }
+
+  <p><strong>เครื่องเป้าหมาย:</strong> {{ generated().target || targetDescription() }}</p>
+  <div class="output-heading">
+    <label [for]="controlPrefix + '-script'">สคริปต์สร้างไฟล์บนเซิร์ฟเวอร์</label>
+    <button class="button button-primary" type="button" [disabled]="busy || !generated().script" (click)="copy('script', script)">คัดลอกสคริปต์สร้างไฟล์</button>
+  </div>
+  <textarea #script class="install-output" [id]="controlPrefix + '-script'" readonly wrap="off" spellcheck="false" [value]="busy ? '' : generated().script" placeholder="กรอกข้อมูลและตรวจใบรับรองให้ครบ แล้วสคริปต์จะแสดงที่นี่"></textarea>
+  <p class="help">สคริปต์ตรวจเครื่องก่อนเขียน รักษาไฟล์เดิม และรายงานไฟล์ที่สร้างหรือใช้ต่อ คอนฟิก Nginx ที่สร้างเป็นไฟล์ตัวอย่างใหม่สำหรับปรับรวมกับโดเมนเดิม ตรวจผลและสิทธิ์อ่านของ PHP/Nginx ก่อนเปิดใช้งาน</p>
+  <p class="feedback" role="status" aria-live="polite">{{ feedback() }}</p>
+
+  @if (draft().role !== 'nginx') {
+  <details>
+    <summary>ค่าที่ต้องเพิ่มใน .env และ Compose เดิม</summary>
+    <p>นำเฉพาะส่วนที่เกี่ยวข้องไปเพิ่มในไฟล์เดิม รักษาค่าฐานข้อมูลและค่าที่ใช้งานอยู่ ค่า Gateway key ต้องตรงกับทะเบียนหน่วยงาน ส่วน token secret ใช้ค่าเดิมหรือสร้างใหม่เฉพาะการติดตั้งครั้งแรก</p>
+    <div class="output-heading">
+      <label [for]="controlPrefix + '-env'">ค่าใน .env ของ ERP</label>
+      <button class="button" type="button" [disabled]="busy || !generated().env" (click)="copy('env', env)">คัดลอกค่า .env</button>
+    </div>
+    <textarea #env class="install-output fragment-output" [id]="controlPrefix + '-env'" readonly wrap="off" spellcheck="false" [value]="busy ? '' : generated().env"></textarea>
+    <div class="output-heading">
+      <label [for]="controlPrefix + '-compose'">ส่วนของ Compose สำหรับ service เดิม</label>
+      <button class="button" type="button" [disabled]="busy || !generated().compose" (click)="copy('compose', compose)">คัดลอกส่วนของ Compose</button>
+    </div>
+    <textarea #compose class="install-output fragment-output" [id]="controlPrefix + '-compose'" readonly wrap="off" spellcheck="false" [value]="busy ? '' : generated().compose"></textarea>
+  </details>
+  }
+  <details>
+    <summary>คำสั่งตรวจไฟล์และขั้นตอนเปิดใช้งาน</summary>
+    <p>คำสั่งตรวจต้องรันในบริบทของบริการจริง หาก Nginx เป็น container ให้ตรวจจาก container นั้น การเปลี่ยน environment หรือ mount ต้อง recreate ERP ด้วย Compose project เดิมหลังตรวจพร้อมแล้ว</p>
+    <div class="output-heading">
+      <label [for]="controlPrefix + '-checks'">คำสั่งตรวจตามชุดติดตั้ง</label>
+      <button class="button" type="button" [disabled]="busy || !generated().checks" (click)="copy('checks', checks)">คัดลอกคำสั่งตรวจ</button>
+    </div>
+    <textarea #checks class="install-output fragment-output" [id]="controlPrefix + '-checks'" readonly wrap="off" spellcheck="false" [value]="busy ? '' : generated().checks"></textarea>
+  </details>
+</section>

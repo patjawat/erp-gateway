@@ -2,6 +2,9 @@ export interface ErpApiConfigDraft {
   domain: string;
   erpPort: string;
   backendHost: string;
+  backendScheme?: "http" | "https";
+  backendTLSName?: string | null;
+  backendCAPath?: string | null;
   rootPath: string | null;
   caPath: string | null;
   secretPath: string | null;
@@ -17,6 +20,9 @@ export function defaultErpApiConfigDraft(): ErpApiConfigDraft {
     domain: "demo.hospital-erp.org",
     erpPort: "11447",
     backendHost: "127.0.0.1",
+    backendScheme: "http",
+    backendTLSName: null,
+    backendCAPath: null,
     rootPath: null,
     caPath: null,
     secretPath: null,
@@ -63,6 +69,9 @@ export function buildErpApiConfig(draft: ErpApiConfigDraft) {
     domain: domain || draft.domain,
     erpPort: draft.erpPort,
     backendHost: draft.backendHost,
+    backendScheme: draft.backendScheme ?? "http",
+    backendTLSName: draft.backendTLSName ?? "",
+    backendCAPath: draft.backendCAPath ?? "",
     rootPath: root,
     caPath: draft.caPath ?? `${root}/certs/gateway-client-ca.crt.pem`,
     secretPath: draft.secretPath ?? `${root}/private/proxy-secret.conf`,
@@ -75,11 +84,22 @@ export function buildErpApiConfig(draft: ErpApiConfigDraft) {
     errors.erpPort = "กรอกพอร์ต ERP เป็นจำนวนเต็ม 1–65535";
   }
   if (!backendHost(draft.backendHost)) errors.backendHost = "กรอกเฉพาะ IP หรือชื่อเครื่อง เช่น 127.0.0.1 หรือ erp";
+  if (values.backendScheme !== "http" && values.backendScheme !== "https") errors.backendScheme = "เลือก HTTP หรือ HTTPS สำหรับปลายทาง ERP";
+  if (values.backendScheme === "https") {
+    if (!dnsName(values.backendTLSName)) errors.backendTLSName = "กรอกชื่อที่ตรงกับใบรับรอง HTTPS ของ ERP โดยไม่มีพอร์ตหรือพาธ";
+    if (!absolutePath(values.backendCAPath)) errors.backendCAPath = "กรอกพาธเต็มของ CA ที่ Nginx ใช้ตรวจใบ HTTPS ของ ERP";
+  }
   for (const field of ["rootPath", "caPath", "secretPath", "certificatePath", "certificateKeyPath"] as const) {
     if (!absolutePath(values[field])) errors[field] = "ใช้พาธเต็มที่ขึ้นต้นด้วย / ไม่มีช่องว่าง อักขระคำสั่ง หรือ . และ .. เป็นชื่อโฟลเดอร์";
   }
   if (Object.keys(errors).length) return { values, errors, config: "", apiUrl: "" };
-  const backend = `http://${draft.backendHost}:${Number(draft.erpPort)}`;
+  const backend = `${values.backendScheme}://${draft.backendHost}:${Number(draft.erpPort)}`;
+  const upstreamTLS = values.backendScheme === "https" ? `    proxy_ssl_server_name on;
+    proxy_ssl_name ${values.backendTLSName};
+    proxy_ssl_trusted_certificate ${values.backendCAPath};
+    proxy_ssl_verify on;
+    proxy_ssl_verify_depth 3;
+` : "";
   // Match the ERP trusted-proxy contract. Keep this whole header set inherited
   // by every location, including Yii query aliases handled through location /.
   const config = `server {
@@ -95,7 +115,7 @@ export function buildErpApiConfig(draft: ErpApiConfigDraft) {
     ssl_verify_depth 2;
 
     proxy_http_version 1.1;
-    proxy_cache off;
+${upstreamTLS}    proxy_cache off;
     proxy_set_header Connection "";
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;

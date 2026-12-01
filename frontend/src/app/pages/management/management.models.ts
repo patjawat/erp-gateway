@@ -1,3 +1,5 @@
+import type { GatewayClientTrust } from "./erp-api-install";
+
 export interface CertificateInfo {
   subject: string;
   serial: string;
@@ -16,6 +18,7 @@ export interface CertificateRequest {
 
 export interface CertificatesResponse {
   gateway: CertificateInfo | null;
+  client_trust?: GatewayClientTrust;
   issuer: { status: string; message: string };
   capabilities: { csr: boolean; import: boolean; renew: boolean };
   pending_request: CertificateRequest | null;

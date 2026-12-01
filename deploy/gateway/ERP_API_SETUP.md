@@ -55,7 +55,7 @@ ERP ใช้ค่านี้ลงนามและตรวจ token ขอ
 
 ### `ERP_API_GATEWAY_CLIENT_CA_FILE` — ไฟล์ CA สาธารณะ
 
-ขอไฟล์ `gateway-client-ca.crt.pem` จากผู้ดูแลที่ลงนาม client certificate ของ Gateway หากใช้คู่มือ CA เดิม ไฟล์อยู่ใต้ `~/.hospital-erp-pki/central-gateway-client-ca/` บน Mac ผู้ลงนาม หน้า Gateway ดาวน์โหลด CSR ได้ แต่ไม่ใช่แหล่งดาวน์โหลดไฟล์ CA นี้
+ขอไฟล์ `gateway-client-ca.crt.pem` จากผู้ดูแลที่ลงนาม client certificate ของ Gateway หากใช้คู่มือ CA เดิม ไฟล์อยู่ใต้ `~/.hospital-erp-pki/central-gateway-client-ca/` บน Mac ผู้ลงนาม ตัวสร้างสคริปต์ในคู่มือบน Gateway ใช้ public CA จาก chain ที่เปิดใช้อยู่ได้เมื่อระบบตรวจสอบ chain สำเร็จ หากติดตั้งเดิมมีเฉพาะใบ client ให้ใช้ CA เดิมจากผู้ลงนามและนำเข้า chain ที่ครบก่อนสร้างสคริปต์
 
 วางไฟล์ให้ทั้ง Nginx และ ERP อ่านได้ ค่านี้เป็น **พาธภายใน ERP container ที่ PHP อ่านได้** เช่น `/etc/erp-api/ca/gateway-client-ca.crt.pem` สำหรับ mount ของ `erp-production` ส่วนพาธ CA ในตัวสร้าง config บน Gateway เป็นพาธที่ **Nginx** เห็น ทั้งสองอาจต่างกันแม้ใช้ไฟล์เดียวกัน การตั้งพาธอย่างเดียวไม่ได้ mount ไฟล์เข้า container
 
@@ -98,20 +98,55 @@ rtk docker network inspect <ชื่อ-network> --format '{{range .IPAM.Config
 
 **ถ้าใช้ `erp-production --profile api`:** วาง public CA ที่ `secrets/api/ca/gateway-client-ca.crt.pem` และใบ HTTPS/key ที่ `secrets/api/tls/fullchain.pem`, `secrets/api/tls/privkey.pem` ตาม mount เดิม ใส่ proxy secret ใน `.env` แห่งเดียวตามข้อ 1 แล้วใช้ template เดิม ไม่ต้องทำขั้นตอน host Nginx ต่อไปนี้
 
-**ถ้าใช้ host Nginx เดิม:** proxy secret แยกต่อ ERP แต่ละชุด เช่น demo ใช้:
+### สร้างไฟล์ตรงบนเซิร์ฟเวอร์ด้วยสคริปต์ที่คัดลอกได้
 
-```nginx
-include /home/cpherp/web-server/source/demo/private/proxy-secret.conf;
-```
+ใน Gateway เปิด **ตั้งค่า → คู่มือตั้งค่า ERP API → สร้างไฟล์บนเซิร์ฟเวอร์** กรอกข้อมูลแล้วกด **คัดลอกสคริปต์สร้างไฟล์** จากนั้นวางใน Terminal ของเครื่องที่ระบุ สคริปต์สร้างไฟล์ในเครื่องนั้นโดยตรง ไม่ต้องมีซอร์ส ERP/PHP CLI ไม่ต้องสร้างไฟล์บน Mac หรือส่งด้วย SCP
 
-ถ้ายังไม่มี secret และเครื่องนี้มีซอร์ส ERP ให้รันจาก root ของ workspace `erp-platform` โดยปลายทางต้องเป็นโฟลเดอร์ใหม่:
+1. ตรวจโดเมน พอร์ต ที่อยู่ ERP และพาธในส่วน config เดิมให้ตรงเครื่องปลายทาง พาธ CA/secret ของ Nginx กับพาธ CA ภายในคอนเทนเนอร์ ERP อาจต่างกัน
+2. เลือก **ใช้ Nginx เดิม** หรือ **erp-production profile api** แล้วระบุรหัสหน่วยงานจริง, IP/CIDR ของ Nginx ที่ PHP เห็นจาก socket หลัง NAT/tunnel และพาธ CA ภายใน ERP ค่า IP ต้องตรวจจาก `REMOTE_ADDR`/access log จริง ไม่ใช้ IP Gateway หรือ `/0`
+3. สำหรับ Nginx เดิม เลือกว่าจะรันบนเครื่องที่มีทั้ง Nginx/ERP, เครื่อง ERP อย่างเดียว หรือเครื่อง Nginx อย่างเดียว กรณีแยกสองเครื่องต้องใช้ proxy secret เดียวกันที่ผู้ดูแลเก็บไว้ สคริปต์ถามค่านี้ใน Terminal แบบซ่อนข้อความบนแต่ละเครื่อง ไม่สร้างคนละค่าและไม่ส่ง secret ผ่านหน้า Gateway
+4. กดคัดลอกสคริปต์ไปวางบนเครื่องเป้าหมาย ใช้บัญชีที่มีสิทธิ์สร้างไฟล์ปลายทาง สคริปต์ตรวจ dependency, CA/client certificate/SPKI และไฟล์เดิมก่อนเขียน พร้อมรายงานไฟล์ที่สร้างหรือใช้ต่อโดยไม่แสดง secrets
+5. เปิดส่วน **ค่าที่ต้องเพิ่มใน .env และ Compose เดิม** นำเฉพาะค่าหรือ mount ที่เกี่ยวข้องไปปรับไฟล์เดิม รักษาค่าฐานข้อมูลและค่าที่ใช้งานอยู่ ไม่วาง fragment ทับ Compose ทั้งไฟล์
+6. เปิด **คำสั่งตรวจไฟล์และขั้นตอนเปิดใช้งาน** ตรวจสิทธิ์อ่านจาก PHP/Nginx จริง แล้วตรวจ config ก่อนใช้ขั้นตอนเปิดใช้งานเดิม สคริปต์ไม่ restart/recreate/reload บริการให้เอง
+
+**public CA มาจากไหน:** API ใบรับรองเดิมของ Gateway ส่งเฉพาะ public client certificate, root และ intermediate ที่อยู่ใน chain ปัจจุบันซึ่งตรวจสอบ clientAuth/อายุ/ลายเซ็นแล้ว สคริปต์ตรวจซ้ำบนเครื่องปลายทาง รวม intermediate ที่จำเป็นใน CA file เพื่อให้ทั้ง Nginx และ PHP ตรวจใบ client ได้ ไม่มี CA private key หรือ Gateway private key ในสคริปต์ หาก chain ใช้ไม่ได้หรือยังโหลดไม่สำเร็จ ปุ่มคัดลอกจะใช้ไม่ได้พร้อมคำอธิบาย
+
+### ติดตั้งหลายเครื่อง
+
+| รูปแบบ | วิธีใช้สคริปต์ |
+|---|---|
+| Gateway อยู่คนละเครื่องกับ Nginx/ERP | เป็นเส้นทางปกติ Gateway เชื่อมต่อ HTTPS/mTLS ถึง Nginx ไม่ต้องนำ private key ไป ERP |
+| หลาย ERP อยู่ host เดียว | ใช้ public CA กลางร่วมได้ แต่แต่ละชุดมี private/secret, โดเมน และ backend ของตัวเอง |
+| ERP อยู่หลายเซิร์ฟเวอร์ แต่ละเครื่องมี Nginx | คัดลอกสคริปต์ของแต่ละชุดไปรันบนเครื่องนั้น แต่ละชุดสุ่ม proxy secret ของตัวเอง และสร้างสำเนา public CA เดียวกัน |
+| Nginx กับ ERP ชุดเดียวกันแยกเครื่อง | เลือกบทบาทและคัดลอกสคริปต์ไปรันทีละเครื่อง ใส่ proxy secret เดียวกันทั้งคู่ และป้องกัน Nginx → ERP ด้วย HTTPS ที่ตรวจ CA/ชื่อ server หรือ tunnel ที่ป้องกันแล้ว |
+
+ตัวเลือกการเชื่อมต่อ HTTPS ไป ERP สร้าง `proxy_ssl_verify on`, SNI, ชื่อ server และพาธ CA ที่ใช้ตรวจ backend พาธนี้เป็น CA ของ **ใบ HTTPS ฝั่ง ERP** ต่างจาก CA ที่ลงนาม client ของ Gateway หากใช้ tunnel ให้ส่งไป endpoint ภายในที่ป้องกันแล้ว ไม่ใช้ HTTP ข้ามเครือข่ายที่ผู้อื่นดักหรือแก้ข้อมูลได้
+
+### ไฟล์และข้อมูลเดิม
+
+สำหรับ host Nginx ตัวอย่าง `source/dansai/private/` มีไฟล์คู่กัน:
+
+| ไฟล์ | ใครใช้ |
+|---|---|
+| `proxy.env` | ERP โหลด `ERP_API_PROXY_SECRET` ผ่าน `env_file` ที่มีอยู่ |
+| `proxy-secret.conf` | Nginx include เพื่อส่ง `X-ERP-Proxy-Secret` ค่าเดียวกัน |
+
+โฟลเดอร์ private ที่สร้างใหม่ใช้สิทธิ์ `0700` และไฟล์ `0600` คอนฟิก Nginx เป็นไฟล์ตัวอย่างใหม่ให้ปรับรวมกับ server block เดิม รักษา uploads, timeouts และ locations เฉพาะหน่วยงาน หาก Nginx เป็น container ให้ mount แบบ `:ro` และ include พาธภายใน container; กำหนด owner/group ให้บัญชี Nginx อ่านและผ่านโฟลเดอร์ได้เฉพาะที่จำเป็น
+
+สคริปต์ใช้ไฟล์เดิมต่อเมื่อครบและถูกต้อง ไม่สุ่ม secret ใหม่ตอนรันซ้ำ และหยุดเมื่อพบข้อมูลไม่ครบ ขัดกัน หรือพาธไม่ปลอดภัย อย่าลบ private เดิมเพื่อให้รันผ่าน ตรวจไฟล์ที่สคริปต์รายงานก่อนแก้หรือรันใหม่ เก็บไฟล์ deployment ไว้นอก Git
+
+หาก Compose โหลด `proxy.env` อยู่แล้ว ให้รักษาแหล่งนั้นและไม่ตั้ง `ERP_API_PROXY_SECRET` ซ้ำใน `.env` หากใช้ `.env` แห่งเดียวอยู่แล้ว ให้ใช้ค่านั้นต่อ **erp-production profile api** ใช้ proxy secret ใน `.env` เดิมและ template เดิม ไม่สร้าง private/include หรือเพิ่ม env_file อีกแหล่ง
+
+### ตัวช่วยเดิมเมื่อมีซอร์สและ PHP CLI
+
+หากเครื่องที่ต้องการสร้างไฟล์มี workspace `erp-platform` อยู่แล้ว ยังใช้ตัวช่วยเดิมได้ โดยปลายทางต้องเป็นโฟลเดอร์ใหม่ ไม่ต้องสร้าง `private/` ล่วงหน้า:
 
 ```sh
 rtk proxy php erp/modules/api/deploy/nginx/create-proxy-secret.php \
-  /home/cpherp/web-server/source/demo/private
+  /home/cpherp/web-server/source/dansai/private
 ```
 
-ตัวช่วยสร้าง secret ใหม่และไฟล์ `proxy-secret.conf` สำหรับ Nginx กับ `proxy.env` ที่มีค่าเดียวกัน โดยไม่แสดง secret บนหน้าจอ เปิดไฟล์ `proxy.env` เฉพาะในเครื่องเพื่อนำค่านั้นไปตั้ง `ERP_API_PROXY_SECRET` ใน `.env` หลัก ตัวช่วยไม่ได้แก้ `.env` ของ ERP ให้ หาก deployment โหลด `proxy.env` อยู่แล้ว ให้ใช้แหล่งเดิมต่อและอย่าตั้งค่าซ้ำขัดกัน เก็บไฟล์เหล่านี้ไว้นอก Git; ตัวช่วยไม่เขียนทับโฟลเดอร์เดิม
+ตัวช่วยสร้างเพียงคู่ไฟล์ proxy secret ไม่ได้สร้าง CA/config, แก้ `.env` หรือเปิดบริการให้ หากมีไฟล์เดิมให้ใช้ชุดเดิมต่อ
 
 ## 3. คัดลอก config Nginx
 

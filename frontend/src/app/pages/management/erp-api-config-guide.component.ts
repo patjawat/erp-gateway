@@ -1,6 +1,8 @@
 import { Component, OnDestroy, OnInit, computed, inject, signal } from "@angular/core";
 import { GatewayApi } from "../../core/api.service";
 import { CertificatesResponse, errorMessage } from "./management.models";
+import { ErpApiInstallGuideComponent } from "./erp-api-install-guide.component";
+import type { GatewayClientTrust } from "./erp-api-install";
 import {
   buildErpApiConfig,
   defaultErpApiConfigDraft,
@@ -12,6 +14,7 @@ let guideSequence = 0;
 @Component({
   selector: "gw-erp-api-config-guide",
   standalone: true,
+  imports: [ErpApiInstallGuideComponent],
   templateUrl: "./erp-api-config-guide.component.html",
   styles: [`
     :host { display: block; min-width: 0; margin-block: 18px; }
@@ -52,12 +55,16 @@ export class ErpApiConfigGuideComponent implements OnInit, OnDestroy {
   readonly generated = computed(() => buildErpApiConfig(this.draft()));
   readonly feedback = signal("");
   readonly gatewayFingerprint = signal("");
+  readonly gatewayTrust = signal<GatewayClientTrust | null>(null);
+  readonly activeTrust = computed(() => this.api.authenticated() ? this.gatewayTrust() : null);
   readonly fingerprintLoading = signal(false);
   readonly fingerprintError = signal("");
   readonly fingerprintNotice = signal("");
   readonly fingerprintFeedback = signal("");
   readonly advancedFields: { key: ErpApiConfigField; label: string; help: string }[] = [
     { key: "backendHost", label: "ที่อยู่ ERP ภายใน", help: "127.0.0.1 เมื่อ Nginx อยู่บน host; หากอยู่ Docker network เดียวกัน ใช้ชื่อ service เช่น erp และพอร์ตภายในของ service" },
+    { key: "backendTLSName", label: "ชื่อ ERP ที่ตรวจในใบ HTTPS ของ backend", help: "ใช้เมื่อเชื่อมต่อแบบ HTTPS ต้องตรงกับชื่อในใบรับรอง ERP" },
+    { key: "backendCAPath", label: "CA สำหรับตรวจ HTTPS ของ backend", help: "พาธที่ Nginx อ่านได้ ใช้ตรวจใบ server ของ ERP เช่น /etc/ssl/certs/ca-certificates.crt" },
     { key: "rootPath", label: "โฟลเดอร์ติดตั้ง ERP", help: "ใช้กำหนดพาธ CA และ proxy secret เริ่มต้น" },
     { key: "caPath", label: "ไฟล์ CA สาธารณะของ Gateway", help: "ใช้ CA เดิมร่วมกันได้เมื่อเป็นผู้ออกใบ client ของ Gateway ตัวเดียวกัน" },
     { key: "secretPath", label: "ไฟล์ proxy-secret.conf", help: "แยก secret สำหรับ ERP แต่ละชุด และใช้ค่าเดียวกับ ERP_API_PROXY_SECRET" },
@@ -65,6 +72,9 @@ export class ErpApiConfigGuideComponent implements OnInit, OnDestroy {
     { key: "certificateKeyPath", label: "ไฟล์ private key ของใบ HTTPS", help: "ระบุพาธไฟล์ที่ Nginx อ่านได้ ไม่ต้องวางเนื้อหา private key ในหน้านี้" },
   ];
   readonly advancedError = computed(() => this.advancedFields.some((field) => !!this.generated().errors[field.key]));
+  readonly visibleAdvancedFields = computed(() => this.advancedFields.filter((field) =>
+    this.draft().backendScheme === "https" || !["backendTLSName", "backendCAPath"].includes(field.key),
+  ));
 
   ngOnInit(): void {
     void this.loadGatewayFingerprint();
@@ -78,6 +88,7 @@ export class ErpApiConfigGuideComponent implements OnInit, OnDestroy {
     if (this.destroyed || this.fingerprintLoading()) return;
     this.fingerprintLoading.set(true);
     this.gatewayFingerprint.set("");
+    this.gatewayTrust.set(null);
     this.fingerprintError.set("");
     this.fingerprintNotice.set("");
     this.fingerprintFeedback.set("");
@@ -89,9 +100,11 @@ export class ErpApiConfigGuideComponent implements OnInit, OnDestroy {
       if (typeof certificate.fingerprint !== "string" || !/^[a-f0-9]{64}$/i.test(certificate.fingerprint))
         throw new Error("ลายนิ้วมือกุญแจมีรูปแบบไม่ถูกต้อง กรุณาตรวจใบรับรอง Gateway แล้วโหลดใหม่");
       this.gatewayFingerprint.set(certificate.fingerprint.toLowerCase());
+      this.gatewayTrust.set(certificate.status === "valid" || certificate.status === "expiring" ? data.client_trust || null : null);
       if (certificate.status !== "valid" && certificate.status !== "expiring")
         this.fingerprintNotice.set("ใบรับรอง Gateway ยังไม่พร้อมใช้งาน ตรวจวันเริ่มใช้และวันหมดอายุที่หน้าใบรับรองก่อนทดสอบการเชื่อมต่อ");
     } catch (error) {
+      this.gatewayTrust.set(null);
       if (!this.destroyed && this.api.authenticated())
         this.fingerprintError.set(errorMessage(error));
     } finally {
@@ -109,7 +122,7 @@ export class ErpApiConfigGuideComponent implements OnInit, OnDestroy {
   }
 
   resetPaths(): void {
-    this.draft.update((draft) => ({ ...draft, rootPath: null, caPath: null, secretPath: null, certificatePath: null, certificateKeyPath: null }));
+    this.draft.update((draft) => ({ ...draft, rootPath: null, caPath: null, secretPath: null, certificatePath: null, certificateKeyPath: null, backendTLSName: null, backendCAPath: null }));
     this.feedback.set("");
   }
 

@@ -49,6 +49,26 @@ describe("ERP API Nginx configuration", () => {
     expect(result.apiUrl).toBe("https://clinic.example.org");
   });
 
+  it("verifies upstream HTTPS against the configured CA and certificate name", () => {
+    const result = build({
+      backendHost: "10.20.30.40", erpPort: "8443", backendScheme: "https",
+      backendTLSName: "erp.internal.example.org", backendCAPath: "/srv/erp/ca/server-ca.pem",
+    });
+    expect(result.errors).toEqual({});
+    expect(result.config.match(/proxy_pass https:\/\/10\.20\.30\.40:8443;/g)).toHaveLength(3);
+    expect(result.config).toContain("proxy_ssl_server_name on;");
+    expect(result.config).toContain("proxy_ssl_name erp.internal.example.org;");
+    expect(result.config).toContain("proxy_ssl_trusted_certificate /srv/erp/ca/server-ca.pem;");
+    expect(result.config).toContain("proxy_ssl_verify on;");
+    expect(result.config).not.toContain("proxy_ssl_verify off");
+  });
+
+  it("requires HTTPS CA/name and ignores unused HTTP-only TLS fields", () => {
+    expect(build({ backendScheme: "https" }).errors).toMatchObject({ backendTLSName: expect.any(String), backendCAPath: expect.any(String) });
+    expect(build({ backendScheme: "https", backendTLSName: "erp;return", backendCAPath: "/tmp/$host" }).config).toBe("");
+    expect(build({ backendScheme: "http", backendTLSName: "unused;value", backendCAPath: "unused" }).errors).toEqual({});
+  });
+
   it("preserves independently edited paths while domain defaults follow the new site", () => {
     const result = build({
       domain: "other.example.org",

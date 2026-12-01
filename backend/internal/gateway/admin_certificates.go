@@ -107,7 +107,7 @@ func (s *Server) adminCertificates(w http.ResponseWriter, r *http.Request) {
 		public = &pending.certificateRequest
 	}
 	enabled := s.config.IdentityDirectory != "" && s.config.ActivateIdentity != nil
-	writeData(w, map[string]any{"gateway": s.gatewayCertificate(), "issuer": map[string]string{"status": "not_configured", "message": "ลงนาม CSR ด้วย CA เดิม แล้วนำเข้าใบที่ลงนามแล้ว รักษา root CA แบบออฟไลน์"}, "capabilities": map[string]bool{"csr": enabled, "import": enabled, "renew": false}, "pending_request": public})
+	writeData(w, map[string]any{"gateway": s.gatewayCertificate(), "client_trust": s.gatewayClientTrust(), "issuer": map[string]string{"status": "not_configured", "message": "ลงนาม CSR ด้วย CA เดิม แล้วนำเข้าใบที่ลงนามแล้ว รักษา root CA แบบออฟไลน์"}, "capabilities": map[string]bool{"csr": enabled, "import": enabled, "renew": false}, "pending_request": public})
 }
 func (s *Server) adminCertificateCSR(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.adminAuth(w, r, true); !ok {

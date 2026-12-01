@@ -88,7 +88,7 @@ describe("settings private upstream policy preservation", () => {
     });
     await resolveComponentResources(async (url) => {
       const name = url.replace(/^\.\//, "");
-      if (!["settings.page.html", "erp-api-config-guide.component.html"].includes(name)) {
+      if (!["settings.page.html", "erp-api-config-guide.component.html", "erp-api-install-guide.component.html"].includes(name)) {
         throw new Error("Unexpected resource: " + url);
       }
       return readFileSync(resolve(process.cwd(), "src/app/pages/management", name), "utf8");

@@ -9,6 +9,7 @@ import { GatewayApi } from "../../core/api.service";
 import { CertificatesResponse } from "./management.models";
 
 const guideHTML = readFileSync(resolve(process.cwd(), "src/app/pages/management/erp-api-config-guide.component.html"), "utf8");
+const installHTML = readFileSync(resolve(process.cwd(), "src/app/pages/management/erp-api-install-guide.component.html"), "utf8");
 const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
 
 function certificates(fingerprint: string | null = "a".repeat(64), status = "valid"): CertificatesResponse {
@@ -48,6 +49,7 @@ afterEach(() => {
 
 async function renderGuide(api = mockApi()) {
   await resolveComponentResources(async (url) => {
+    if (url.endsWith("erp-api-install-guide.component.html")) return installHTML;
     if (!url.endsWith("erp-api-config-guide.component.html")) throw new Error("Unexpected resource: " + url);
     return guideHTML;
   });
@@ -156,7 +158,7 @@ describe("ERP API configuration guide", () => {
     await fixture.whenStable();
     fixture.detectChanges();
     expect(writeText).toHaveBeenCalledWith("https://demo.hospital-erp.org");
-    expect(element.querySelector('[role="status"]')?.textContent).toContain("เลือกข้อความแล้ว");
+    expect(element.querySelector('.copy-status[role="status"]')?.textContent).toContain("เลือกข้อความแล้ว");
   });
 
   it("keeps a shared CA override until the operator explicitly resets paths", () => {
@@ -301,6 +303,7 @@ describe("ERP API configuration guide", () => {
     const fixture = await renderGuide(mockApi(certificates("e".repeat(64), "expired")));
     expect(fixture.componentInstance.gatewayFingerprint()).toBe("e".repeat(64));
     expect(fixture.componentInstance.fingerprintNotice()).not.toBe("");
+    expect(fixture.componentInstance.activeTrust()).toBeNull();
   });
 
   it.each(["resolve", "reject"] as const)("ignores a clipboard %s for an older SPKI after the certificate is refreshed", async (outcome) => {
