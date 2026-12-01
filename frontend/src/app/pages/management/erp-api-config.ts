@@ -92,7 +92,7 @@ export function buildErpApiConfig(draft: ErpApiConfigDraft) {
   for (const field of ["rootPath", "caPath", "secretPath", "certificatePath", "certificateKeyPath"] as const) {
     if (!absolutePath(values[field])) errors[field] = "ใช้พาธเต็มที่ขึ้นต้นด้วย / ไม่มีช่องว่าง อักขระคำสั่ง หรือ . และ .. เป็นชื่อโฟลเดอร์";
   }
-  if (Object.keys(errors).length) return { values, errors, config: "", apiUrl: "" };
+  if (Object.keys(errors).length) return { values, errors, config: "", nginxSteps: null, apiUrl: "" };
   const backend = `${values.backendScheme}://${draft.backendHost}:${Number(draft.erpPort)}`;
   const upstreamTLS = values.backendScheme === "https" ? `    proxy_ssl_server_name on;
     proxy_ssl_name ${values.backendTLSName};
@@ -100,8 +100,33 @@ export function buildErpApiConfig(draft: ErpApiConfigDraft) {
     proxy_ssl_verify on;
     proxy_ssl_verify_depth 3;
 ` : "";
-  // Match the ERP trusted-proxy contract. Keep this whole header set inherited
-  // by every location, including Yii query aliases handled through location /.
+  const clientTls = `    ssl_client_certificate ${values.caPath};
+    ssl_verify_client optional;
+    ssl_verify_depth 2;`;
+  const proxyPolicy = `${upstreamTLS}    proxy_cache off;`;
+  // Keep these headers together on every location that proxies to ERP, including query aliases.
+  const proxyHeaders = `    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-ERP-TLS-Verify $ssl_client_verify;
+    proxy_set_header X-ERP-TLS-Cert $ssl_client_escaped_cert;
+    include ${values.secretPath};`;
+  const apiLocations = `    location = /api {
+        if ($ssl_client_verify != SUCCESS) { return 403; }
+        proxy_pass ${backend};
+    }
+
+    location ^~ /api/ {
+        if ($ssl_client_verify != SUCCESS) { return 403; }
+        proxy_pass ${backend};
+    }`;
+
+  const nginxSteps = {
+    clientTls,
+    proxy: `${proxyPolicy}\n${proxyHeaders}`,
+    apiLocations,
+  };
   const config = `server {
     listen 443 ssl;
     server_name ${domain};
@@ -110,35 +135,19 @@ export function buildErpApiConfig(draft: ErpApiConfigDraft) {
     ssl_certificate_key ${values.certificateKeyPath};
     ssl_protocols TLSv1.2 TLSv1.3;
 
-    ssl_client_certificate ${values.caPath};
-    ssl_verify_client optional;
-    ssl_verify_depth 2;
+${clientTls}
 
     proxy_http_version 1.1;
-${upstreamTLS}    proxy_cache off;
+${proxyPolicy}
     proxy_set_header Connection "";
-    proxy_set_header Host $host;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $remote_addr;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header X-ERP-TLS-Verify $ssl_client_verify;
-    proxy_set_header X-ERP-TLS-Cert $ssl_client_escaped_cert;
-    include ${values.secretPath};
+${proxyHeaders}
 
-    location = /api {
-        if ($ssl_client_verify != SUCCESS) { return 403; }
-        proxy_pass ${backend};
-    }
-
-    location ^~ /api/ {
-        if ($ssl_client_verify != SUCCESS) { return 403; }
-        proxy_pass ${backend};
-    }
+${apiLocations}
 
     location / {
         proxy_pass ${backend};
     }
 }
 `;
-  return { values, errors, config, apiUrl: `https://${domain}` };
+  return { values, errors, config, nginxSteps, apiUrl: `https://${domain}` };
 }

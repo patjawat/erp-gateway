@@ -56,16 +56,52 @@
 
   <details>
     <summary>ตั้งค่า Nginx เดิม</summary>
-    <div class="config-toolbar">
-    <h3>Config Nginx</h3>
-    <button class="button button-primary" type="button" [disabled]="!generated().config" (click)="copy('config', nginxConfig)">คัดลอก config Nginx</button>
-    </div>
-    <textarea #nginxConfig class="config-output" readonly wrap="off" spellcheck="false" aria-label="Config Nginx สำหรับ ERP API" [value]="generated().config" placeholder="แก้ข้อมูลที่ระบุไว้ก่อน จึงจะแสดง config สำหรับคัดลอก"></textarea>
-    <ol class="nginx-steps">
-      <li>ตรวจโดเมน พอร์ต ERP และพาธในส่วน <strong>ปรับที่อยู่ ERP และพาธไฟล์</strong> ให้ตรงกับที่ Nginx อ่านได้ ถ้า Nginx รันบน host เดียวกับ ERP ที่ publish <code>11447:8080</code> ให้ใช้ <code>127.0.0.1:11447</code> เป็นปลายทางภายใน</li>
-      <li>คัดลอก config แล้วนำส่วนที่จำเป็นไปรวมใน <code>server</code> HTTPS เดิมของโดเมน รักษาใบ HTTPS, uploads, timeouts และ <code>location</code> เดิม ถ้า <code>location</code> ที่ส่งเข้า ERP ตั้ง <code>proxy_set_header</code> เอง ให้ใส่ชุด headers ของ Gateway และ <code>include</code> ของ proxy secret ใน <code>location</code> นั้นด้วย</li>
-      <li>รัน <code>nginx -t</code> ในเครื่องหรือคอนเทนเนอร์ที่รัน Nginx แล้ว reload เมื่อผ่าน จากนั้นกด <strong>ทดสอบ</strong> ที่หน้าหน่วยงานใน Gateway</li>
-    </ol>
+    <p class="help">ตรวจโดเมน พอร์ต ERP และพาธในส่วน <strong>ปรับที่อยู่ ERP และพาธไฟล์</strong> ให้ตรงกับเครื่องจริง หาไฟล์ของโดเมนใน <code>/etc/nginx/sites-available/</code> เก็บสำเนาไว้นอกโฟลเดอร์ที่ Nginx โหลด แล้วเปิดไฟล์ เช่น <code>sudoedit /etc/nginx/sites-available/demo.conf</code></p>
+    <p class="help">เลือกทำหนึ่งวิธีใน <code>server</code> HTTPS เดิม เก็บใบ HTTPS, uploads, timeouts และ <code>location /</code> ที่ใช้อยู่</p>
+
+    <details [attr.name]="controlPrefix + '-nginx-method'" open>
+      <summary>วิธี A: คอนฟิกเองทีละขั้น</summary>
+      @if (!generated().nginxSteps) {
+      <p class="field-error">แก้โดเมน พอร์ต หรือพาธที่แจ้งไว้ด้านบนก่อนคัดลอกคำสั่ง</p>
+      }
+      <ol class="nginx-steps">
+        @for (step of nginxPasteSteps; track step.key) {
+        <li>
+          <div class="config-toolbar">
+            <label [for]="controlPrefix + '-nginx-' + step.key"><strong>{{ step.label }}</strong></label>
+            <button class="button" type="button" [attr.aria-label]="'คัดลอกส่วนนี้ ' + step.label" [disabled]="!generated().nginxSteps" (click)="copy(step.key, snippet)">คัดลอกส่วนนี้</button>
+          </div>
+          @switch (step.key) {
+          @case ('clientTls') {
+          <p class="help">วางในระดับ <code>server</code> นอก <code>location</code> โดยใช้ public CA ของใบ client Gateway</p>
+          }
+          @case ('proxy') {
+          <p class="help">วางในระดับ <code>server</code> หาก <code>location</code> ที่ส่งเข้า ERP มี <code>proxy_set_header</code> เอง ให้รวม headers ทั้งชุดกับ <code>include</code> ไว้ใน location นั้นด้วย ตรวจ <code>location /</code> และให้ปิด cache ในเส้นทางที่ส่งเข้า ERP</p>
+          @if (draft().backendScheme === 'https') {
+          <p class="help">ใช้ชุด <code>proxy_ssl_*</code> ด้านล่างเพื่อตรวจใบ HTTPS ของ ERP ตรวจว่า <code>location</code> เดิมไม่มีค่าที่ปิดการตรวจใบรับรอง</p>
+          }
+          }
+          @case ('apiLocations') {
+          <p class="help">วางในระดับเดียวกับ <code>location /</code> ถ้ามี block ของ API อยู่แล้วให้แก้ block เดิม เก็บ <code>proxy_pass</code> แบบไม่มี <code>/</code> ท้ายปลายทางเพื่อส่ง URI เดิม</p>
+          }
+          }
+          <textarea #snippet class="config-output nginx-step-output" [id]="controlPrefix + '-nginx-' + step.key" readonly wrap="off" spellcheck="false" [rows]="step.key === 'proxy' && draft().backendScheme === 'https' ? step.rows + 5 : step.rows" [value]="generated().nginxSteps?.[step.key] ?? ''"></textarea>
+        </li>
+        }
+      </ol>
+    </details>
+
+    <details [attr.name]="controlPrefix + '-nginx-method'">
+      <summary>วิธี B: คัดลอก config Nginx ทั้งชุด</summary>
+      <div class="config-toolbar">
+        <h3>Config Nginx</h3>
+        <button class="button button-primary" type="button" [disabled]="!generated().config" (click)="copy('config', nginxConfig)">คัดลอก config Nginx</button>
+      </div>
+      <textarea #nginxConfig class="config-output" readonly wrap="off" spellcheck="false" aria-label="Config Nginx สำหรับ ERP API" [value]="generated().config" placeholder="แก้ข้อมูลที่ระบุไว้ก่อน จึงจะแสดง config สำหรับคัดลอก"></textarea>
+      <p class="help">ใช้ชุดนี้เป็นตัวอย่างสำหรับรวมส่วน API เข้า HTTPS block เดิม ตำแหน่งการวางแต่ละส่วนอยู่ในวิธี A</p>
+    </details>
+
+    <p class="help">หลังบันทึก ใช้รายการใน <code>sites-enabled</code> เดิม หรือสร้าง symlink ถ้าโดเมนนี้ยังไม่เปิดใช้ รัน <code>sudo nginx -t</code> แล้ว reload เมื่อผลตรวจผ่านและโดเมนไม่มี block ซ้ำ จากนั้นกด <strong>ทดสอบ</strong> ที่หน้าหน่วยงานใน Gateway</p>
   </details>
   <p class="copy-status" role="status" aria-live="polite">{{ feedback() }}</p>
 

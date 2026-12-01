@@ -98,6 +98,44 @@ describe("ERP API configuration guide", () => {
     expect(element.querySelector<HTMLTextAreaElement>('[aria-label="URL ปลายทาง API สำหรับ Gateway"]')?.value).toBe("https://clinic.example.org");
   });
 
+  it("shows the manual Nginx steps in Settings and copies config for the selected HTTPS backend", async () => {
+    const fixture = await renderGuide();
+    const element: HTMLElement = fixture.nativeElement;
+    const manual = element.querySelector<HTMLDetailsElement>('.nginx-steps')!.closest("details")!;
+    const component = fixture.componentInstance;
+    expect(manual.open).toBe(true);
+    expect(manual.querySelector("summary")?.textContent).toContain("คอนฟิกเองทีละขั้น");
+
+    component.setField("caPath", "/srv/shared/gateway-client-ca.crt.pem");
+    component.setField("secretPath", "/srv/demo/private/proxy-secret.conf");
+    component.setField("backendScheme", "https");
+    component.setField("backendHost", "erp.internal.example.org");
+    component.setField("erpPort", "8443");
+    component.setField("backendTLSName", "erp.internal.example.org");
+    component.setField("backendCAPath", "/etc/nginx/certs/erp-backend.pem");
+    fixture.detectChanges();
+
+    const outputs = [...manual.querySelectorAll("textarea")].map((output) => output.value);
+    expect(outputs).toHaveLength(3);
+    expect(outputs[0]).toContain("ssl_client_certificate /srv/shared/gateway-client-ca.crt.pem;");
+    expect(outputs[1]).toContain("proxy_ssl_trusted_certificate /etc/nginx/certs/erp-backend.pem;");
+    expect(outputs[1]).toContain("proxy_ssl_verify on;");
+    expect(outputs[1]).toContain("include /srv/demo/private/proxy-secret.conf;");
+    expect(outputs[2]).toContain("location ^~ /api/");
+    expect(outputs[2]).toContain("proxy_pass https://erp.internal.example.org:8443;");
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    manual.querySelectorAll("button")[2].click();
+    await fixture.whenStable();
+    expect(writeText).toHaveBeenCalledWith(outputs[2]);
+
+    component.setField("backendCAPath", "");
+    fixture.detectChanges();
+    expect([...manual.querySelectorAll("textarea")].every((output) => output.value === "")).toBe(true);
+    expect([...manual.querySelectorAll("button")].every((button) => button.disabled)).toBe(true);
+  });
+
   it("associates validation errors and clears stale generated text and copy actions", async () => {
     const fixture = await renderGuide();
     const element: HTMLElement = fixture.nativeElement;

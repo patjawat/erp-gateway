@@ -10,6 +10,8 @@ import {
 } from "./erp-api-config";
 
 let guideSequence = 0;
+type NginxStep = keyof NonNullable<ReturnType<typeof buildErpApiConfig>["nginxSteps"]>;
+type CopyKind = "config" | "url" | "spki" | NginxStep;
 
 @Component({
   selector: "gw-erp-api-config-guide",
@@ -28,7 +30,9 @@ let guideSequence = 0;
     .config-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
     .config-output { width: 100%; min-width: 0; max-width: 100%; height: 25rem; padding: 12px; border: 1px solid var(--border); border-radius: 8px; resize: vertical; overflow: auto; white-space: pre; font: 12px/1.75 ui-monospace, monospace; background: var(--bg); color: var(--text); }
     .guide-steps { margin: 0; padding-left: 24px; display: grid; gap: 16px; }
-    .nginx-steps { max-width: 75ch; margin: 12px 0 0; padding-left: 24px; list-style: decimal; display: grid; gap: 8px; overflow-wrap: anywhere; }
+    .nginx-steps { margin: 12px 0 0; padding-left: 24px; list-style: decimal; display: grid; gap: 16px; overflow-wrap: anywhere; }
+    .nginx-steps li { min-width: 0; }
+    .nginx-step-output { height: auto; margin-top: 6px; }
     .guide-steps p { margin-top: 4px; max-width: 75ch; color: var(--muted); }
     .guide-steps code, .guide-path { overflow-wrap: anywhere; }
     .url-copy { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin-top: 10px; }
@@ -45,7 +49,7 @@ let guideSequence = 0;
     .fingerprint-copy textarea { flex: 1 1 320px; min-width: 0; width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font: 12px/1.75 ui-monospace, monospace; resize: vertical; overflow-wrap: anywhere; }
     .guide-steps .field-error { color: var(--danger); }
     button:disabled { cursor: not-allowed; }
-    @media (max-width: 600px) { .config-output { height: 21rem; } }
+    @media (max-width: 600px) { .config-output:not(.nginx-step-output) { height: 21rem; } }
   `],
 })
 export class ErpApiConfigGuideComponent implements OnInit, OnDestroy {
@@ -54,6 +58,11 @@ export class ErpApiConfigGuideComponent implements OnInit, OnDestroy {
   readonly controlPrefix = `erp-api-guide-${++guideSequence}`;
   readonly draft = signal(defaultErpApiConfigDraft());
   readonly generated = computed(() => buildErpApiConfig(this.draft()));
+  readonly nginxPasteSteps: ReadonlyArray<{ key: NginxStep; label: string; rows: number }> = [
+    { key: "clientTls", label: "ตั้ง CA เพื่อตรวจใบ client ของ Gateway", rows: 3 },
+    { key: "proxy", label: "ตั้ง proxy headers และ include ไฟล์ secret", rows: 8 },
+    { key: "apiLocations", label: "เพิ่มเส้นทาง /api และ /api/", rows: 10 },
+  ];
   readonly feedback = signal("");
   readonly gatewayFingerprint = signal("");
   readonly gatewayTrust = signal<GatewayClientTrust | null>(null);
@@ -127,24 +136,31 @@ export class ErpApiConfigGuideComponent implements OnInit, OnDestroy {
     this.feedback.set("");
   }
 
-  async copy(kind: "config" | "url" | "spki", output: HTMLTextAreaElement): Promise<void> {
-    if (this.destroyed) return;
+  private copyValue(kind: CopyKind): string {
+    if (kind === "spki") return this.fingerprintLoading() || this.fingerprintError() ? "" : this.gatewayFingerprint();
     const generated = this.generated();
-    const value = kind === "spki"
-      ? (this.fingerprintLoading() || this.fingerprintError() ? "" : this.gatewayFingerprint())
-      : kind === "config" ? generated.config : generated.apiUrl;
+    if (kind === "config") return generated.config;
+    if (kind === "url") return generated.apiUrl;
+    return generated.nginxSteps?.[kind] ?? "";
+  }
+
+  async copy(kind: CopyKind, output: HTMLTextAreaElement): Promise<void> {
+    if (this.destroyed) return;
+    const value = this.copyValue(kind);
     if (!value) return;
     output.value = value;
     const feedback = kind === "spki" ? this.fingerprintFeedback : this.feedback;
     feedback.set("");
     try {
       await navigator.clipboard.writeText(value);
-      if (kind === "spki" && value !== this.gatewayFingerprint()) return;
-      if (!this.destroyed) feedback.set(kind === "spki"
+      if (this.destroyed || value !== this.copyValue(kind)) return;
+      feedback.set(kind === "spki"
         ? "คัดลอก SPKI แล้ว วางหลัง ERP_API_GATEWAY_CLIENT_SPKI_SHA256= ใน .env ของ ERP"
-        : kind === "config" ? "คัดลอก config Nginx แล้ว ตรวจพาธและไฟล์ให้ครบก่อนนำไปใช้" : "คัดลอก URL แล้ว วางที่หน้าหน่วยงาน จากนั้นทดสอบและอนุมัติ");
+        : kind === "config" ? "คัดลอก config Nginx แล้ว ตรวจพาธและไฟล์ให้ครบก่อนนำไปใช้"
+        : kind === "url" ? "คัดลอก URL แล้ว วางที่หน้าหน่วยงาน จากนั้นทดสอบและอนุมัติ"
+        : "คัดลอกแล้ว วางใน HTTPS server block ตามขั้นตอน");
     } catch {
-      if (this.destroyed || (kind === "spki" && value !== this.gatewayFingerprint())) return;
+      if (this.destroyed || value !== this.copyValue(kind)) return;
       output.focus();
       output.select();
       feedback.set("เลือกข้อความแล้ว กด ⌘C บน Mac หรือ Ctrl+C เพื่อคัดลอก");
