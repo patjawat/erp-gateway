@@ -365,7 +365,7 @@ export function buildErpApiInstall(
     "ERP_API_GATEWAY_CLIENT_CA_FILE=" + caContainerPath,
     "ERP_API_GATEWAY_CLIENT_SPKI_SHA256=" + pin,
     ...(trustedCidrs ? ["ERP_API_TRUSTED_PROXY_CIDRS=" + trustedCidrs] : [
-      "# Gateway will detect the real proxy peer once Nginx and ERP configuration is loaded.",
+      "# Run the proxy peer command from the Gateway setup guide after Nginx and ERP configuration is loaded.",
       "# Preserve any existing ERP_API_TRUSTED_PROXY_CIDRS; add the verified result before normal API testing.",
     ]),
     "# Keep ERP_API_PROXY_SECRET in the existing ERP .env as its only configuration source.",
@@ -384,7 +384,7 @@ export function buildErpApiInstall(
     needsERP ? composeAPI ? "docker compose --profile api config --quiet" : "docker compose config --quiet" : "",
     needsNginx ? "# Review " + candidate + " and merge only the intended changes into the existing Nginx server block." : "",
     needsNginx ? "nginx -t" : "",
-    needsERP ? "# Once Nginx and ERP configuration is loaded, use Gateway automatic proxy-peer discovery before normal API testing." : "",
+    needsERP ? "# After loading Nginx and ERP, run the proxy peer command from the Gateway setup guide." : "",
     needsERP ? "# Apply the verified peer CIDR without clearing existing trust; verify the CA is readable inside ERP." : "",
     "# No restart, reload, migration, firewall change or package installation is performed by this script.",
   ].filter(Boolean).join("\n");

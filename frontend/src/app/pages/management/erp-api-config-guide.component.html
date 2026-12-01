@@ -146,7 +146,7 @@
             <p>คัดลอกเฉพาะ hex 64 ตัว ไม่เติม <code>SHA256=</code> และไม่ใช้ fingerprint ของ certificate ทั้งใบ ค่านี้ตรงกับ “ลายนิ้วมือกุญแจ” ใต้ “ใบรับรอง Gateway” ที่ <a href="/admin/certificates">หน้าใบรับรอง</a> ไม่ใช่ของ CSR ที่รอลงนาม หากเปลี่ยนกุญแจ Gateway ให้โหลดค่าใหม่และปรับ ERP ทุกหน่วยงานที่ใช้กุญแจนั้น</p>
           </dd>
           <dt>ERP_API_TRUSTED_PROXY_CIDRS</dt>
-          <dd><p>ระบบตรวจ IP ของ Nginx ที่ PHP เห็นผ่านคำขอจริง แล้วเติม <code>/32</code> หรือ <code>/128</code> ในข้อความตั้งค่าให้ ไม่ต้องเดาหรือกรอกเอง ช่องตรวจอัตโนมัติอยู่ในส่วนสร้างไฟล์บนเซิร์ฟเวอร์ด้านบน ใช้ทะเบียนหน่วยงานและใบรับรองเดิมโดยไม่ส่ง secrets ผ่านเบราว์เซอร์</p><p>หากติดตั้งครั้งแรก ให้เตรียมไฟล์และโหลด config ERP/Nginx ก่อน แล้วกดตรวจหา IP อีกครั้ง ต้องใช้ ERP รุ่นที่มี diagnostic นี้ เมื่อได้ผลแล้วนำบรรทัด <code>ERP_API_TRUSTED_PROXY_CIDRS</code> ไปตั้งใน <code>.env</code> เดิมและโหลดค่าเข้า ERP ตามขั้นตอนเดิม API ปกติยังตรวจ CIDR และ proxy secret ครบ</p><p>ค่าที่ตรวจเป็น <code>REMOTE_ADDR</code> ของคำขอผ่าน Nginx หลัง Docker NAT/tunnel จึงอาจต่างจาก <code>127.0.0.1</code> หรือ IP ของ Gateway หากมีหลาย proxy ให้ตรวจแต่ละเส้นทาง ใช้เฉพาะ IP ที่ตรวจสำเร็จและไม่ขยายเป็น <code>/0</code> หากเปลี่ยนโครงข่ายต้องตรวจใหม่</p></dd>
+          <dd><p>ค่าที่ ERP เห็นจากคำขอผ่าน Nginx จริง หลังโหลด config ERP/Nginx ให้กด <strong>คัดลอกคำสั่งตรวจ IP</strong> ด้านบน รันใน Terminal แล้ววาง CIDR ที่ได้ในช่อง IP เพื่อนำไปตั้งใน <code>.env</code> ของ ERP</p></dd>
           <dt>ERP_API_PROXY_SECRET</dt>
           <dd>
             <p>กุญแจแยกสำหรับ Nginx → ERP ป้องกันการปลอม headers ผลตรวจใบรับรอง สร้างคนละค่ากับ Gateway key และ token secret และแยกต่อ ERP แต่ละชุด โดยใช้เพียงวิธีที่ตรงกับ deployment:</p>

@@ -47,15 +47,6 @@
       <span class="help" [id]="controlPrefix + '-hospitalCode-help'">ตรงกับทะเบียนใน Gateway รักษาเลขศูนย์นำหน้า</span>
       @if (generated().errors.hospitalCode) { <span class="field-error" [id]="controlPrefix + '-hospitalCode-error'">{{ generated().errors.hospitalCode }}</span> }
     </label>
-    <div class="field">
-      <label [for]="controlPrefix + '-trustedProxyCidrs'">IP ของ Nginx ที่ ERP ตรวจพบอัตโนมัติ</label>
-      <input [id]="controlPrefix + '-trustedProxyCidrs'" type="text" readonly spellcheck="false" placeholder="ระบบจะตรวจผ่าน Nginx หลังกรอกรหัสหน่วยงาน" [value]="draft().trustedProxyCidrs" [attr.aria-describedby]="controlPrefix + '-trustedProxyCidrs-help'" />
-      <span class="help" [id]="controlPrefix + '-trustedProxyCidrs-help'">ใช้ทะเบียนหน่วยงานและใบรับรอง Gateway เดิม อ่าน IP ที่ ERP เห็นจากคำขอจริง แล้วเติมค่าในชุดตั้งค่าที่คัดลอกให้</span>
-      <button class="button discovery-action" type="button" [disabled]="busy || peerLoading() || !canDiscover()" (click)="retryDiscovery()">ตรวจหา IP อีกครั้ง</button>
-      @if (peerLoading()) { <p class="peer-status" role="status">กำลังตรวจ IP ผ่าน Nginx ไปยัง ERP…</p> }
-      @if (peerError()) { <p class="field-error peer-status" role="alert">{{ peerError() }}</p> }
-      @if (detectedPeer(); as peer) { <p class="help peer-status">ตรวจจาก {{ peer.api_url }} พบ {{ observedPeers().length }} ต้นทาง ใช้เฉพาะ IP ที่ตรวจพบโดยไม่ขยาย subnet</p> }
-    </div>
     <label class="field" [for]="controlPrefix + '-erpCaPath'">
       พาธ CA ภายในคอนเทนเนอร์ ERP
       <input [id]="controlPrefix + '-erpCaPath'" type="text" maxlength="1024" autocomplete="off" spellcheck="false" [readOnly]="draft().deployment === 'compose-api'" [value]="draft().erpCaPath" (input)="textInput('erpCaPath', $event)" [attr.aria-invalid]="!!generated().errors.erpCaPath" [attr.aria-describedby]="controlPrefix + '-erpCaPath-help ' + controlPrefix + '-erpCaPath-error'" />
@@ -65,8 +56,32 @@
     }
   </div>
 
-  @if (draft().role !== 'nginx' && !observedPeers().length) {
-  <p>ยังสร้างไฟล์เตรียมติดตั้งได้ก่อนโดยไม่ต้องเดา IP เมื่อ ERP/Nginx โหลด CA, proxy secret และค่าระบุตัวตนแล้ว ให้ตรวจหาอีกครั้ง ระบบจะเติมบรรทัด ERP_API_TRUSTED_PROXY_CIDRS ให้ ส่วน API ปกติยังปฏิเสธคำขอจนกว่าจะตั้งค่าที่ตรวจพบและโหลดค่าเข้า ERP</p>
+  @if (draft().role !== 'nginx') {
+  <section [attr.aria-labelledby]="controlPrefix + '-peer-heading'">
+    <h4 [id]="controlPrefix + '-peer-heading'"><code>ERP_API_TRUSTED_PROXY_CIDRS</code></h4>
+    <p>ใช้ IP ต้นทางที่ ERP เห็นเมื่อ Nginx ส่งคำขอเข้า ERP คำสั่งจะให้ Gateway เรียกตรวจผ่าน Nginx แล้วอ่าน <code>REMOTE_ADDR</code> จาก ERP</p>
+    <ol class="peer-steps">
+      <li>บันทึกโดเมน HTTPS และ Gateway key ของหน่วยงานในทะเบียน แล้วโหลด CA, proxy secret และ config ใน ERP/Nginx ก่อน ช่อง CIDR เว้นว่างไว้ได้ระหว่างนี้</li>
+      <li>คัดลอกคำสั่งไปวางใน Terminal บนเซิร์ฟเวอร์ที่เข้าถึง Gateway ทาง HTTPS และมี <code>python3</code> แล้วเข้าสู่ระบบด้วยบัญชีผู้ดูแล Gateway รหัสผ่านจะถูกซ่อนขณะพิมพ์</li>
+      <li>วางผล เช่น <code>172.18.0.1/32</code> ด้านล่าง เปิด <strong>ค่าที่ต้องเพิ่มใน .env และ Compose เดิม</strong> แล้วนำบรรทัด CIDR ไปตั้งใน <code>.env</code> ของ ERP จากนั้น recreate เฉพาะ service ERP ก่อนทดสอบ</li>
+    </ol>
+    @if (!hasSecureOrigin) {
+    <p class="help">เปิดหน้าตั้งค่า Gateway ผ่าน HTTPS เพื่อคัดลอกคำสั่งเข้าสู่ระบบจาก Terminal หากใช้ HTTP ใน LAN ให้อ่าน IP ต้นทางจาก access log ของ ERP สำหรับคำขอที่ผ่าน Nginx</p>
+    } @else if (!peerCommand()) {
+    <p class="help">กรอกโดเมน ERP และรหัสหน่วยงาน 5 หลักด้านบนเพื่อสร้างคำสั่ง</p>
+    }
+    <button class="button" type="button" [disabled]="!peerCommand()" (click)="copy('peer', peerOutput)">คัดลอกคำสั่งตรวจ IP</button>
+    <details>
+      <summary>ดูคำสั่งตรวจ IP</summary>
+      <textarea #peerOutput class="install-output peer-command" [id]="controlPrefix + '-peer-command'" aria-label="คำสั่งตรวจ IP จาก Terminal" readonly wrap="off" spellcheck="false" [value]="peerCommand()"></textarea>
+    </details>
+    <label class="field peer-input" [for]="controlPrefix + '-trustedProxyCidrs'">
+      IP/CIDR ของ Nginx ที่ตรวจได้
+      <input [id]="controlPrefix + '-trustedProxyCidrs'" type="text" autocomplete="off" maxlength="1600" spellcheck="false" placeholder="วางผล เช่น 172.18.0.1/32" [value]="draft().trustedProxyCidrs" (input)="textInput('trustedProxyCidrs', $event)" [attr.aria-invalid]="!!generated().errors.trustedProxyCidrs" [attr.aria-describedby]="controlPrefix + '-trustedProxyCidrs-help' + (generated().errors.trustedProxyCidrs ? ' ' + controlPrefix + '-trustedProxyCidrs-error' : '')" />
+      <span class="help" [id]="controlPrefix + '-trustedProxyCidrs-help'">ถ้ามีหลาย Nginx ให้ใส่ผลที่ตรวจได้คั่นด้วย comma</span>
+      @if (generated().errors.trustedProxyCidrs) { <span class="field-error" [id]="controlPrefix + '-trustedProxyCidrs-error'">{{ generated().errors.trustedProxyCidrs }}</span> }
+    </label>
+  </section>
   }
 
   @if (draft().role !== 'combined' && draft().deployment === 'host-nginx') {

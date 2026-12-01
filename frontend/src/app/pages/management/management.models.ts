@@ -24,13 +24,6 @@ export interface CertificatesResponse {
   pending_request: CertificateRequest | null;
 }
 
-export interface ProxyPeerResponse {
-  hospital_code: string;
-  api_url: string;
-  peer_ip: string;
-  peer_cidr: string;
-}
-
 export interface RuntimeSettings {
   public_url: string;
   trusted_proxy_cidrs: string[];

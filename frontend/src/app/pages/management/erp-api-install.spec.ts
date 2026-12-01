@@ -140,7 +140,7 @@ afterAll(() => {
 });
 
 describe("copyable ERP API install scripts", () => {
-  it("prepares local files before proxy-peer discovery without clearing existing trusted CIDRs", () => {
+  it("prepares local files before the terminal proxy-peer check without clearing existing trusted CIDRs", () => {
     const root = sandbox();
     const original = "DATABASE_URL=keep-me\nERP_API_PROXY_SECRET=" + fixtureProxySecret + "\nERP_API_TRUSTED_PROXY_CIDRS=172.18.0.7/32\n";
     writeFileSync(join(root, ".env"), original);
@@ -149,9 +149,9 @@ describe("copyable ERP API install scripts", () => {
       expect(result.errors).toEqual({});
       expect(result.script).not.toBe("");
       expect(result.env).not.toMatch(/^ERP_API_TRUSTED_PROXY_CIDRS=/m);
-      expect(result.env).toContain("Gateway will detect the real proxy peer once Nginx and ERP configuration is loaded");
+      expect(result.env).toContain("# Run the proxy peer command from the Gateway setup guide after Nginx and ERP configuration is loaded.");
       expect(result.env).toContain("Preserve any existing ERP_API_TRUSTED_PROXY_CIDRS");
-      expect(result.checks).toContain("automatic proxy-peer discovery before normal API testing");
+      expect(result.checks).toContain("# After loading Nginx and ERP, run the proxy peer command from the Gateway setup guide.");
     }
     const execution = run(build(root, { trustedProxyCidrs: "" }).script);
     expect(execution.status, execution.stderr).toBe(0);
@@ -161,7 +161,7 @@ describe("copyable ERP API install scripts", () => {
     expect(readFileSync(join(root, ".env"), "utf8")).toBe(original);
   });
 
-  it("includes verified proxy peers while retaining support for existing valid CIDR input", () => {
+  it("includes manually supplied valid proxy CIDRs in the ERP environment fragment", () => {
     const root = sandbox();
     for (const [input, normalized] of [
       ["172.18.0.1/32", "172.18.0.1/32"],
@@ -173,7 +173,7 @@ describe("copyable ERP API install scripts", () => {
       expect(result.errors).toEqual({});
       expect(result.script).not.toBe("");
       expect(result.env).toContain("ERP_API_TRUSTED_PROXY_CIDRS=" + normalized);
-      expect(result.env).not.toContain("Gateway will detect the real proxy peer");
+      expect(result.env).not.toContain("# Run the proxy peer command from the Gateway setup guide after Nginx and ERP configuration is loaded.");
     }
   });
 
