@@ -16,9 +16,11 @@
 | `ERP_API_GATEWAY_KEY` | กุญแจหน่วยงานเดียวกับใน Gateway |
 | `ERP_API_TOKEN_SECRET` | กุญแจลงนาม token ใช้เฉพาะ ERP แยกจากกุญแจอื่น |
 | `ERP_API_GATEWAY_CLIENT_CA_FILE` | พาธ CA **ภายใน ERP container** ที่ PHP อ่านได้ |
-| `ERP_API_GATEWAY_CLIENT_SPKI_SHA256` | กด **คัดลอก SPKI** ในคู่มือบน Gateway ได้เลย เป็นค่าจากใบรับรองที่เปิดใช้อยู่ |
+| `ERP_API_GATEWAY_CLIENT_SPKI_SHA256` | ลายนิ้วมือกุญแจสาธารณะ กด **คัดลอก SPKI** จากใบรับรอง Gateway ที่เปิดใช้อยู่ |
 | `ERP_API_TRUSTED_PROXY_CIDRS` | คู่มือตรวจ IP ของ Nginx จาก ERP ผ่านเส้นทางจริง แล้วเติม `/32` หรือ `/128` ในข้อความตั้งค่าให้ |
 | `ERP_API_PROXY_SECRET` | ค่าเดียวกันระหว่าง Nginx กับ ERP: profile `api` ใช้ `.env` เดียว; host Nginx ใช้ include ที่มีค่าตรงกัน |
+
+**SPKI, token secret และ proxy secret ใช้คนละค่า** คัดลอก SPKI จากใบรับรอง Gateway แล้วสุ่ม token secret กับ proxy secret แยกกันสำหรับการติดตั้งใหม่ ค่า proxy secret ใน `.env` ต้องตรงกับค่าที่ Nginx ใช้
 
 ### สร้าง secrets อย่างไร
 
@@ -182,12 +184,9 @@ rtk docker network inspect <ชื่อ-network> --format '{{range .IPAM.Config
 
 ขั้นตอนนี้สำหรับ **host Nginx เดิม** หากใช้ `erp-production --profile api` ให้ใช้ template และคู่มือ Compose เดิม ไม่ต้องคัดลอก config นี้ไปแทน
 
-ในคู่มือบนหน้า Gateway:
-
-1. กรอกโดเมน เช่น `demo.hospital-erp.org` และพอร์ต ERP เช่น `11447`
-2. เปิดส่วนพาธเพิ่มเติม ตรวจพาธใบ HTTPS, CA และ proxy secret ให้ตรงไฟล์จริง
-3. ตรวจปลายทาง ERP ภายใน: `127.0.0.1:11447` ใช้เมื่อ Nginx รันบน host เดียวกับ ERP; ถ้า Nginx เป็น container ให้ใช้ชื่อ service และพอร์ตภายใน เช่น `erp:8080` บน network ที่เชื่อถือได้
-4. กดคัดลอก config แล้วปรับ config โดเมนเดิม โดยรักษา upload limits, timeouts และค่าเฉพาะ ERP ที่ใช้อยู่
+1. ในคู่มือ Gateway กรอกโดเมน ERP จริงและพอร์ตที่ Nginx ใช้เข้าถึง ERP สำหรับ `dansai` ที่ publish `11447:8080` ให้ใช้ `127.0.0.1:11447` เมื่อ Nginx รันบน host เดียวกัน ถ้า Nginx เป็น container ที่อยู่ใน Docker network เดียวกับ ERP ให้ใช้ชื่อ service และพอร์ตภายใน เช่น `erp:8080`
+2. เปิด **ปรับที่อยู่ ERP และพาธไฟล์** ตรวจพาธใบ HTTPS, public CA ของ Gateway และ `private/proxy-secret.conf` ที่ Nginx อ่านได้จริง ใช้ไฟล์ proxy secret เดิมที่ตรวจแล้วว่าค่าตรงกับ ERP
+3. เปิด **ตั้งค่า Nginx เดิม** แล้วกด **คัดลอก config Nginx** นำเฉพาะส่วนที่ต้องใช้ไปรวมใน `server` HTTPS เดิมของโดเมน โดยรักษา upload limits, timeouts และ `location` ที่ใช้อยู่ จากนั้นตรวจและ reload ตามข้อ 4
 
 ใบ HTTPS ต้องครอบคลุมชื่อโดเมน และพาธทุกไฟล์ต้องเป็นพาธที่ **Nginx อ่านได้จริง** การใส่พาธของ host ไม่ได้ทำให้ไฟล์เข้า container
 

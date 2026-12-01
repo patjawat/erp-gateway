@@ -55,13 +55,17 @@
   </div>
 
   <details>
-    <summary>ดูและคัดลอก config Nginx อย่างเดียว</summary>
+    <summary>ตั้งค่า Nginx เดิม</summary>
     <div class="config-toolbar">
     <h3>Config Nginx</h3>
     <button class="button button-primary" type="button" [disabled]="!generated().config" (click)="copy('config', nginxConfig)">คัดลอก config Nginx</button>
     </div>
     <textarea #nginxConfig class="config-output" readonly wrap="off" spellcheck="false" aria-label="Config Nginx สำหรับ ERP API" [value]="generated().config" placeholder="แก้ข้อมูลที่ระบุไว้ก่อน จึงจะแสดง config สำหรับคัดลอก"></textarea>
-    <p class="help">นำไปปรับ server block HTTPS ของโดเมนนี้ใน Nginx โดยคงข้อกำหนด uploads, timeouts และ location เฉพาะของระบบเดิม ใช้แทน block เดิมของโดเมนนี้ ไม่เพิ่ม block ซ้ำ</p>
+    <ol class="nginx-steps">
+      <li>ตรวจโดเมน พอร์ต ERP และพาธในส่วน <strong>ปรับที่อยู่ ERP และพาธไฟล์</strong> ให้ตรงกับที่ Nginx อ่านได้ ถ้า Nginx รันบน host เดียวกับ ERP ที่ publish <code>11447:8080</code> ให้ใช้ <code>127.0.0.1:11447</code> เป็นปลายทางภายใน</li>
+      <li>คัดลอก config แล้วนำส่วนที่จำเป็นไปรวมใน <code>server</code> HTTPS เดิมของโดเมน รักษาใบ HTTPS, uploads, timeouts และ <code>location</code> เดิม ถ้า <code>location</code> ที่ส่งเข้า ERP ตั้ง <code>proxy_set_header</code> เอง ให้ใส่ชุด headers ของ Gateway และ <code>include</code> ของ proxy secret ใน <code>location</code> นั้นด้วย</li>
+      <li>รัน <code>nginx -t</code> ในเครื่องหรือคอนเทนเนอร์ที่รัน Nginx แล้ว reload เมื่อผ่าน จากนั้นกด <strong>ทดสอบ</strong> ที่หน้าหน่วยงานใน Gateway</li>
+    </ol>
   </details>
   <p class="copy-status" role="status" aria-live="polite">{{ feedback() }}</p>
 
@@ -71,9 +75,10 @@
       <p>ERP ต้องมีโมดูล API ใหม่แล้ว ตั้งค่าด้านล่างใน <code>.env</code> ของชุดติดตั้ง ERP ที่อยู่ข้าง <code>docker-compose.yml</code> ไม่ใช่ <code>.env</code> ของ Gateway และไม่ใช่ไฟล์ <code>.env.example</code> ในซอร์สโมดูล</p>
       <details open>
         <summary>ค่าใน ERP ทั้ง 7 ตัว: เอามาจากไหนและใส่อย่างไร</summary>
-        <p>หากตั้งค่าใช้งานอยู่แล้วให้ใช้ค่าเดิม ไม่ต้องสร้างกุญแจใหม่ตอน restart หรืออัปเดต สำหรับการติดตั้งใหม่ ให้สร้าง secrets แยกกัน 3 ค่า คือ Gateway key, token secret และ proxy secret โดยรันคำสั่งนี้ใน Terminal ของ Mac หรือเซิร์ฟเวอร์แยกครั้งสำหรับแต่ละค่า:</p>
+        <p><strong>SPKI, token secret และ proxy secret ใช้คนละค่า</strong> คัดลอก SPKI จากใบรับรอง Gateway ส่วน proxy secret ใน <code>.env</code> ต้องตรงกับค่าที่ Nginx ใช้</p>
+        <p>ถ้าตั้งค่าไว้แล้วให้ใช้ค่าเดิมต่อ สำหรับการติดตั้งใหม่ ให้รันคำสั่งนี้แยกครั้งสำหรับ Gateway key, token secret และ proxy secret เพื่อให้ได้ค่าลับคนละค่า</p>
         <code class="guide-command">openssl rand -hex 32</code>
-        <p>แต่ละครั้งสุ่มข้อมูล 32 ไบต์และแสดงเป็นข้อความ hex 64 ตัวอักษร ให้คัดลอกผลลัพธ์ครบทั้ง 64 ตัวลงหลังเครื่องหมาย <code>=</code> ของค่าที่กำลังตั้ง ห้ามใช้ผลลัพธ์เดียวกันทั้งสามค่า และเก็บ secrets ไว้นอก Git</p>
+        <p>แต่ละครั้งได้ข้อความ hex 64 ตัวอักษร ให้ใส่ครบทั้ง 64 ตัวหลังเครื่องหมาย <code>=</code> ของค่าที่กำลังตั้ง และเก็บค่าลับไว้นอก Git</p>
         <dl class="env-values">
           <dt>ERP_API_HOSPITAL_CODE</dt>
           <dd><p>ใช้รหัสหน่วยงานจริง 5 หลักที่ตรงกับฐาน ERP และช่องรหัสหน่วยงานในทะเบียน Gateway เช่น <code>12345</code> เป็นเพียงตัวอย่าง ให้แทนด้วยรหัสจริงและเก็บเลขศูนย์นำหน้าไว้</p></dd>
@@ -118,7 +123,7 @@
     </li>
     <li>
       <strong>ตรวจ Nginx ก่อนนำไปใช้</strong>
-      <p>หากใช้ host Nginx เดิม ให้นำ config ด้านบนไปปรับ block เดิมของโดเมน ตรวจพาธ certificate, CA และ proxy secret ให้ตรงไฟล์จริง ใบ HTTPS ต้องครอบคลุมโดเมนนี้ ตรวจด้วย <code>nginx -t</code> ก่อน reload และให้ Gateway ทำ mTLS ถึง Nginx นี้ได้จริง ทุก location ต้องสืบทอดชุด proxy headers ครบ หากใช้ Nginx ใน container ให้ตรวจจากภายใน container นั้น</p>
+      <p>สำหรับ host Nginx เปิดส่วน <strong>ตั้งค่า Nginx เดิม</strong> ด้านบน แล้วตรวจว่าปลายทาง HTTPS เดิมรับ mTLS จาก Gateway ได้</p>
       <p>หากใช้ <code>erp-production --profile api</code> ให้ใช้ template และขั้นตอนของ Compose เดิม ไม่ต้องติดตั้ง Nginx ซ้ำ Quick Tunnel ที่จบ HTTPS แล้วส่ง HTTP เข้า ERP ไม่ส่ง mTLS เดิมของ Gateway ถึงปลายทาง จึงใช้แทนการเชื่อมต่อนี้ทันทีไม่ได้</p>
     </li>
     <li>

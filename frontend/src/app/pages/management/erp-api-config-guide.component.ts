@@ -28,6 +28,7 @@ let guideSequence = 0;
     .config-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
     .config-output { width: 100%; min-width: 0; max-width: 100%; height: 25rem; padding: 12px; border: 1px solid var(--border); border-radius: 8px; resize: vertical; overflow: auto; white-space: pre; font: 12px/1.75 ui-monospace, monospace; background: var(--bg); color: var(--text); }
     .guide-steps { margin: 0; padding-left: 24px; display: grid; gap: 16px; }
+    .nginx-steps { max-width: 75ch; margin: 12px 0 0; padding-left: 24px; list-style: decimal; display: grid; gap: 8px; overflow-wrap: anywhere; }
     .guide-steps p { margin-top: 4px; max-width: 75ch; color: var(--muted); }
     .guide-steps code, .guide-path { overflow-wrap: anywhere; }
     .url-copy { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin-top: 10px; }
