@@ -4,7 +4,7 @@
 
 **Goal:** Add numbered instructions for creating each private proxy file directly on the installation server.
 
-**Architecture:** Add a small manual guide beside the existing copied installer. Share the existing installation paths and server-role selection. Manual instructions show editor commands and file contents; secrets stay on the server and never enter the browser.
+**Architecture:** Keep the existing ERP `.env` as the sole proxy-secret source. Both manual per-file commands and the full installer use the same server-side parser to render the Nginx include. Secrets stay on the server and never enter the browser.
 
 **Tech Stack:** Angular, TypeScript, Vitest, POSIX shell and a server text editor.
 
@@ -28,6 +28,18 @@
 - ERP and Nginx on separate servers must see only the files needed for their roles.
 - Existing `.env` ownership must not introduce a conflicting `proxy.env` source.
 - File creation must refuse existing destinations, including symlinks.
+
+## Correction: remove duplicate proxy-secret configuration
+
+The user explicitly rejected retaining the `proxy.env` workflow. Existing files on deployment servers are not deleted by these source changes.
+
+- [x] Require `ERP_API_PROXY_SECRET` in the existing ERP `.env`; no creation, reading or fallback to `proxy.env`.
+- [x] Render `proxy-secret.conf` from `.env` using the existing safe parser/publication helpers, without manually copying the secret.
+- [x] Keep the separate-Nginx hidden terminal prompt because it cannot read the ERP server's `.env` remotely.
+- [x] ERP-only preparation must not create a private directory or another env file.
+- [x] Remove obsolete pair-file/helper instructions and update regression tests, documentation and visual checks.
+
+Correction verified: full frontend suite 318/318; affected component tests 30/30 after the clipboard disclosure fallback fix; Angular template/type checking passed. Desktop/light and 390px mobile/dark verified without page overflow. Focused security review found no remaining actionable issues. ERP and remote deployments were not modified.
 
 ### Task 1: Add the manual per-file guide
 

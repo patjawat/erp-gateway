@@ -95,7 +95,8 @@ describe("copyable ERP API installation guide", () => {
     const element: HTMLElement = fixture.nativeElement;
     expect(element.querySelector<HTMLInputElement>('input[value="manual"]')?.checked).toBe(true);
     const manual = element.querySelector("gw-erp-api-private-guide")!;
-    expect(manual.textContent).toContain("proxy.env");
+    expect(manual.querySelector<HTMLTextAreaElement>('[id$="-env-editor"]')?.value).toContain("/srv/erp/dansai/.env");
+    expect([...manual.querySelectorAll<HTMLTextAreaElement>("textarea")].map((output) => output.value).join("\n")).not.toContain("proxy.env");
     expect(manual.textContent).toContain("proxy-secret.conf");
     expect(manual.querySelectorAll("ol > li").length).toBeGreaterThanOrEqual(4);
     expect(manual.compareDocumentPosition(element.querySelector('[id$="-hospitalCode"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

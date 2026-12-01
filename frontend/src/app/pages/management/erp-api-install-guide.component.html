@@ -33,12 +33,12 @@
     @if (draft().deployment === 'host-nginx') {
       <gw-erp-api-private-guide [config]="currentConfiguration()" [role]="draft().role" />
     } @else {
-      <p>ใช้ erp-production profile api: ตั้ง ERP_API_PROXY_SECRET ใน .env เดิมของชุดติดตั้ง แล้วใช้ Nginx template เดิม ไม่ต้องสร้าง private/proxy.env หรือ proxy-secret.conf เพิ่ม</p>
+      <p>ใช้ erp-production profile api: ตั้ง ERP_API_PROXY_SECRET ใน .env เดิมของชุดติดตั้ง แล้วใช้ Nginx template เดิมได้เลย</p>
     }
   }
 
   <h4>ขั้นถัดไป: ตั้งค่า ERP และตรวจการเชื่อมต่อ</h4>
-  <p>หลังเตรียม private แล้ว กรอกค่าร่วมด้านล่างเพื่อนำไปเพิ่มในไฟล์เดิม ทั้งสองวิธีใช้ค่าชุดเดียวกัน</p>
+  <p>หลังตั้งค่าไฟล์แล้ว กรอกค่าร่วมด้านล่างเพื่อนำไปเพิ่มในไฟล์เดิม ทั้งสองวิธีใช้ค่าชุดเดียวกัน</p>
   <div class="form-grid install-fields">
     @if (draft().role !== 'nginx') {
     <label class="field" [for]="controlPrefix + '-hospitalCode'">
@@ -86,7 +86,7 @@
 
   <p><strong>เครื่องเป้าหมาย:</strong> {{ generated().target || targetDescription() }}</p>
   @if (method() === 'script') {
-  <p>คัดลอกสคริปต์ไปวางใน Terminal ของเซิร์ฟเวอร์ที่เลือก สคริปต์เตรียมไฟล์โดยไม่ต้องมีซอร์ส ERP หรือ PHP CLI จากนั้นนำค่าที่ได้ไปปรับใน .env, Compose และ Nginx เดิม</p>
+  <p>ตั้ง ERP_API_PROXY_SECRET ใน .env เดิมของ ERP ก่อน แล้วคัดลอกสคริปต์ไปวางใน Terminal ของเซิร์ฟเวอร์ที่เลือก สคริปต์อ่านค่านั้นไปสร้างไฟล์ Nginx โดยไม่ต้องมีซอร์ส ERP หรือ PHP CLI จากนั้นนำค่าที่ได้ไปปรับใน Compose และ Nginx เดิม</p>
   <div class="output-heading">
     <label [for]="controlPrefix + '-script'">สคริปต์สร้างไฟล์บนเซิร์ฟเวอร์</label>
     <button class="button button-primary" type="button" [disabled]="busy || !generated().script" (click)="copy('script', script)">คัดลอกสคริปต์สร้างไฟล์</button>

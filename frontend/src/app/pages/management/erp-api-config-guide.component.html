@@ -110,13 +110,7 @@
           <dd>
             <p>กุญแจแยกสำหรับ Nginx → ERP ป้องกันการปลอม headers ผลตรวจใบรับรอง สร้างคนละค่ากับ Gateway key และ token secret และแยกต่อ ERP แต่ละชุด โดยใช้เพียงวิธีที่ตรงกับ deployment:</p>
             <p><strong>ใช้ Nginx ที่จัดให้ใน erp-production:</strong> ใส่ค่าที่สุ่มได้หลัง <code>ERP_API_PROXY_SECRET=</code> ใน <code>.env</code> เดิม Nginx template รับค่าเดียวกันให้อัตโนมัติ ไม่ต้องสร้าง <code>proxy-secret.conf</code> เพิ่มหรือคัดลอก config ด้านบนไปแทน template</p>
-            <p><strong>ใช้ host Nginx เดิม:</strong> ให้ค่าใน ERP ตรงกับ header <code>X-ERP-Proxy-Secret</code> ในไฟล์ <code>proxy-secret.conf</code> ที่ Nginx include ตามพาธด้านบน ส่วนสร้างไฟล์บนเซิร์ฟเวอร์มีทั้งวิธีสร้างเองทีละไฟล์และวิธีคัดลอกสคริปต์ เลือกทำเพียงวิธีเดียว และใช้ secret เดียวกันทั้งสองไฟล์</p>
-            <details>
-              <summary>ตัวช่วยเดิมเมื่อเครื่องมีซอร์สและ PHP CLI</summary>
-              <p>หากเครื่องเป้าหมายมี workspace <code>erp-platform</code> อยู่แล้ว ยังใช้ตัวช่วยเดิมสร้างคู่ไฟล์ได้ โฟลเดอร์ปลายทางต้องเป็นโฟลเดอร์ใหม่ ไม่ต้องสร้าง <code>private/</code> ล่วงหน้า:</p>
-              <code class="guide-command">rtk proxy php erp/modules/api/deploy/nginx/create-proxy-secret.php /home/cpherp/web-server/source/dansai/private</code>
-              <p>ตัวช่วยสร้างเฉพาะ <code>proxy.env</code> และ <code>proxy-secret.conf</code> ไม่สร้าง CA/config หรือแก้ <code>.env</code> ให้ หากโหลด <code>proxy.env</code> อยู่แล้วให้ใช้แหล่งเดิมต่อ รักษาไฟล์และ secret เดิมตอน restart หรืออัปเดต</p>
-            </details>
+            <p><strong>ใช้ host Nginx เดิม:</strong> เก็บ <code>ERP_API_PROXY_SECRET</code> ใน <code>.env</code> ของ ERP แห่งเดียว คำสั่งสร้างไฟล์ Nginx ด้านบนจะอ่านค่าเดิมไปสร้าง <code>proxy-secret.conf</code> ให้ ไม่ต้องคัดลอก secret ไปใส่ไฟล์อื่นด้วยมือ หาก Nginx แยกเครื่อง คำสั่งจะถามค่าเดียวกันผ่าน Terminal แบบซ่อนข้อความ</p>
           </dd>
         </dl>
         <p>เมื่อแก้ environment หรือ mount ของ Docker ให้ใช้ <code>docker compose up -d</code> ตามชุดติดตั้งเดิมเพื่อ recreate ERP และโหลดค่าใหม่ การ <code>restart</code> อย่างเดียวไม่โหลด environment ใหม่ สำหรับ <code>erp-production</code> ที่ใช้ Nginx ที่จัดให้ ใช้ <code>docker compose --profile api up -d</code> ซึ่งเป็น profile เดิม ไม่ต้องเพิ่ม flag ยืนยันความพร้อม</p>

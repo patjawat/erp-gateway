@@ -1,24 +1,14 @@
 import { Component, Input, signal } from "@angular/core";
 import type { buildErpApiConfig } from "./erp-api-config";
+import { buildErpApiProxySecretFile } from "./erp-api-install";
 
 type PrivateRole = "combined" | "erp" | "nginx";
-type PrivateCopyKind = "directory" | "generate" | "env-editor" | "env-template" | "nginx-editor" | "nginx-template" | "permissions";
-type PrivatePaths = { root: string; directory: string; env: string; secret: string };
+type PrivateCopyKind = "generate" | "env-editor" | "env-template" | "nginx" | "permissions";
 
 let privateGuideSequence = 0;
 
-function absolutePath(value: unknown): value is string {
-  return typeof value === "string" && value.length <= 1024
-    && /^\/[a-z0-9_.-]+(?:\/[a-z0-9_.-]+)*$/i.test(value)
-    && value.split("/").every((part) => part !== "." && part !== "..");
-}
-
 function quote(value: string): string {
   return "'" + value.replace(/'/g, "'\\''") + "'";
-}
-
-function overlaps(left: string, right: string): boolean {
-  return left === right || left.startsWith(right + "/") || right.startsWith(left + "/");
 }
 
 @Component({
@@ -39,6 +29,9 @@ function overlaps(left: string, right: string): boolean {
     .feedback { color: var(--accent); margin-bottom: 0; }
     .feedback:empty { display: none; }
     .field-error { color: var(--danger); }
+    details { margin-top: 12px; }
+    summary { min-height: 44px; padding-block: 10px; color: var(--accent); font-weight: 600; cursor: pointer; }
+    summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
   `],
 })
 export class ErpApiPrivateGuideComponent {
@@ -59,66 +52,29 @@ export class ErpApiPrivateGuideComponent {
   get showERP(): boolean { return this.role !== "nginx"; }
   get showNginx(): boolean { return this.role !== "erp"; }
 
-  get pathError(): string {
-    const config = this.currentConfig;
-    if (!config || config.errors.rootPath || config.errors.secretPath ||
-      !absolutePath(config.values.rootPath) || !absolutePath(config.values.secretPath)) {
-      return "ระบุโฟลเดอร์หน่วยงานและพาธ proxy-secret.conf ให้เป็นพาธเต็มที่ถูกต้องก่อนสร้างไฟล์";
-    }
-    const paths = this.paths;
-    if (!absolutePath(paths.directory) || paths.env === paths.secret) {
-      return "เลือกโฟลเดอร์ private ใต้พาธเต็ม ไม่ใช้ / และให้ proxy.env กับไฟล์ Nginx เป็นคนละไฟล์";
-    }
-    const reserved = [
-      paths.root + "/.env", config.values.caPath, config.values.certificatePath, config.values.certificateKeyPath,
-    ].filter((value): value is string => typeof value === "string" && value.length > 0);
-    if (reserved.some((path) => overlaps(paths.env, path) || overlaps(paths.secret, path)
-      || path === paths.directory || path.startsWith(paths.directory + "/"))) {
-      return "แยกโฟลเดอร์ private ออกจาก .env, CA และใบรับรอง/กุญแจ HTTPS เดิม";
-    }
-    return "";
-  }
-
-  get paths(): PrivatePaths {
-    const root = this.currentConfig?.values.rootPath || "";
-    const secret = this.currentConfig?.values.secretPath || "";
-    const directory = secret.slice(0, secret.lastIndexOf("/"));
-    return { root, directory, env: directory + "/proxy.env", secret };
-  }
-
-  get directoryCommand(): string {
-    return this.pathError ? "" : "(umask 077 && mkdir -m 700 " + quote(this.paths.directory) + ")";
-  }
+  get generated() { return buildErpApiProxySecretFile(this.currentConfig, this.role); }
+  get pathError(): string { return this.generated.error; }
+  get paths() { return this.generated.paths; }
   get generateCommand(): string { return this.pathError || !this.showERP ? "" : "openssl rand -hex 32"; }
-  get envEditorCommand(): string { return this.editorCommand(this.paths.env, this.showERP); }
-  get nginxEditorCommand(): string { return this.editorCommand(this.paths.secret, this.showNginx); }
+  get envEditorCommand(): string {
+    if (this.pathError || !this.showERP) return "";
+    const file = quote(this.paths.mainEnv);
+    return "[ -f " + file + " ] && [ ! -L " + file + " ] && nano " + file;
+  }
   get envTemplate(): string {
-    return this.pathError || !this.showERP ? "" : "ERP_API_PROXY_SECRET=<ใส่ proxy secret ค่าเดิมหรือที่สร้างบนเซิร์ฟเวอร์>";
+    return this.pathError || !this.showERP ? "" : "ERP_API_PROXY_SECRET=<ใส่ secret เพียงครั้งเดียวใน .env>";
   }
-  get nginxTemplate(): string {
-    return this.pathError || !this.showNginx ? "" : 'proxy_set_header X-ERP-Proxy-Secret "<ใส่ proxy secret ค่าเดียวกับ ERP>";';
-  }
+  get nginxCommand(): string { return this.generated.script; }
   get permissionsCommand(): string {
-    return this.pathError ? "" : "ls -ld " + quote(this.paths.directory) + "\nls -l " + quote(this.paths.directory);
-  }
-
-  private editorCommand(file: string, applicable: boolean): string {
-    if (this.pathError || !applicable) return "";
-    const directory = quote(this.paths.directory);
-    const destination = quote(file);
-    return "(umask 077; set -C; command -v nano >/dev/null && [ -d " + directory + " ] && [ ! -L " + directory +
-      " ] && [ ! -e " + destination + " ] && [ ! -L " + destination + " ] && : > " +
-      destination + " && nano " + destination + ")";
+    return this.pathError || !this.showNginx ? "" : "ls -ld " + quote(this.paths.directory) + "\nls -l " + quote(this.paths.secret);
   }
 
   private copyValue(kind: PrivateCopyKind): string {
     switch (kind) {
-      case "directory": return this.directoryCommand;
       case "generate": return this.generateCommand;
       case "env-editor": return this.envEditorCommand;
       case "env-template": return this.envTemplate;
-      case "nginx-editor": return this.nginxEditorCommand;
-      case "nginx-template": return this.nginxTemplate;
+      case "nginx": return this.nginxCommand;
       case "permissions": return this.permissionsCommand;
     }
   }
@@ -133,6 +89,8 @@ export class ErpApiPrivateGuideComponent {
       if (this.copyValue(kind) === value) this.feedback.set("คัดลอกข้อความแล้ว");
     } catch {
       if (this.copyValue(kind) !== value) return;
+      const details = output.closest("details");
+      if (details) details.open = true;
       output.focus();
       output.select();
       output.setSelectionRange(0, value.length);

@@ -1,93 +1,76 @@
 <section [attr.aria-labelledby]="controlPrefix + '-heading'">
-  <h4 [id]="controlPrefix + '-heading'">สร้าง private ทีละไฟล์</h4>
-  <p>ทำบนเซิร์ฟเวอร์ของหน่วยงาน ใช้สำหรับสร้างครั้งแรกเท่านั้น หากมีโฟลเดอร์หรือไฟล์เดิม ให้หยุดตรวจและใช้ค่าชุดเดิมก่อน ไม่ลบเพื่อสร้างใหม่ ขั้นตอนนี้ทำได้ก่อนเตรียม CA หรือค้นหา IP</p>
+  <h4 [id]="controlPrefix + '-heading'">ตั้งค่าทีละไฟล์ โดยใช้ .env แห่งเดียว</h4>
+  <p>ทำบนเซิร์ฟเวอร์ของหน่วยงาน ค่า ERP_API_PROXY_SECRET เก็บใน .env เดิม ส่วนไฟล์ Nginx สร้างจากค่านั้น ขั้นตอนนี้ทำได้ก่อนเตรียม CA หรือค้นหา IP</p>
 
   @if (pathError) {
     <p class="field-error" role="alert">{{ pathError }}</p>
   } @else {
-    <p><strong>โฟลเดอร์ที่จะสร้าง:</strong> <code>{{ paths.directory }}</code></p>
-    <p>คำสั่งเปิดไฟล์ใช้ <code>nano</code> หากเครื่องใช้ตัวแก้ไขอื่นให้เปลี่ยนชื่อนี้ก่อนรัน เมื่อใส่ค่าจริงแล้ว ใน nano กด <code>Ctrl+O</code> ตามด้วย <code>Enter</code> เพื่อบันทึก และ <code>Ctrl+X</code> เพื่อออก</p>
     <ol>
-      <li>
-        <strong>สร้างโฟลเดอร์ private ใหม่</strong>
-        <p>ตรวจว่าโฟลเดอร์แม่มีอยู่และเป็นพาธจริงที่ไม่ผ่าน symlink คำสั่งนี้สร้างด้วยสิทธิ์ <code>700</code> และหยุดหากมีปลายทางเดิม</p>
-        <div class="command-heading">
-          <label [for]="controlPrefix + '-directory'">คำสั่งสร้างโฟลเดอร์</label>
-          <button class="button" type="button" (click)="copy('directory', directory)">คัดลอกคำสั่งสร้างโฟลเดอร์</button>
-        </div>
-        <textarea #directory class="manual-command" [id]="controlPrefix + '-directory'" readonly rows="2" wrap="soft" spellcheck="false" [value]="directoryCommand"></textarea>
-      </li>
-      <li>
-        <strong>เลือก proxy secret ที่จะใช้</strong>
-        @if (role === 'nginx') {
-          <p>ใช้ค่าเดียวกับเครื่อง ERP จากแหล่งเก็บที่ปลอดภัยของผู้ดูแล ไม่สุ่มค่าใหม่บนเครื่อง Nginx และไม่ต้องสร้าง <code>proxy.env</code> ที่เครื่องนี้</p>
-        } @else {
-          <p>ตรวจค่า <code>ERP_API_PROXY_SECRET</code> ใน <code>.env</code> หรือ <code>proxy.env</code> เดิมบนเซิร์ฟเวอร์ก่อน หากมีแล้วให้ใช้ค่านั้นต่อ ไม่ใช้ Gateway key หรือ token secret แทน</p>
-          @if (role === 'erp') {
-            <p>หาก Nginx อยู่คนละเครื่อง ให้ตรวจว่าผู้ดูแลมี secret เดิมของคู่นี้หรือไม่ สร้างใหม่เฉพาะเมื่อยังไม่มีทั้งสองฝั่ง แล้วเก็บหนึ่งค่านั้นไว้ใช้กับทั้ง ERP และ Nginx</p>
-          }
-          <p>หากยังไม่มี proxy secret ให้รันเพียงครั้งเดียว แล้วเก็บผลที่ได้ไว้ใส่ไฟล์บนเซิร์ฟเวอร์ ไม่ต้องนำค่าจริงมาวางในหน้า Gateway</p>
-          <div class="command-heading">
-            <label [for]="controlPrefix + '-generate'">คำสั่งสร้างกุญแจครั้งแรก</label>
-            <button class="button" type="button" (click)="copy('generate', generate)">คัดลอกคำสั่งสร้างกุญแจ</button>
-          </div>
-          <textarea #generate class="manual-command" [id]="controlPrefix + '-generate'" readonly rows="1" wrap="soft" spellcheck="false" [value]="generateCommand"></textarea>
-        }
-      </li>
       @if (showERP) {
         <li>
-          <strong>สร้างไฟล์ proxy.env สำหรับ ERP เฉพาะเมื่อจำเป็น</strong>
-          <p><strong>หาก .env เดิมมี secret อยู่แล้ว ให้ข้ามขั้นนี้</strong> และให้ ERP โหลดค่าจาก <code>.env</code> เดิม ไม่เพิ่ม <code>proxy.env</code> หรือ <code>env_file</code> ซ้ำอีกแหล่ง</p>
-          <p>เมื่อยังไม่มีแหล่งตั้งค่าเดิม คำสั่งด้านล่างสร้างไฟล์ใหม่ด้วยสิทธิ์ <code>600</code> แล้วเปิด <code>nano</code> หากไฟล์มีอยู่แล้วจะไม่เปิดหรือเขียนทับ หากบันทึกครั้งแรกไม่เสร็จ ให้เปิดไฟล์เดิมด้วย editor และใช้ secret เดิมต่อ</p>
+          <strong>ตรวจค่าใน .env เดิมของ ERP</strong>
+          <p>เปิด <code>{{ paths.mainEnv }}</code> แล้วใช้ค่า <code>ERP_API_PROXY_SECRET</code> เดิมต่อ ไม่ต้องสุ่มหรือคัดลอกไปไฟล์ env อีกแห่ง</p>
           <div class="command-heading">
-            <label [for]="controlPrefix + '-env-editor'">สร้างและเปิด {{ paths.env }}</label>
-            <button class="button" type="button" (click)="copy('env-editor', envEditor)">คัดลอกคำสั่งเปิดไฟล์ ERP</button>
+            <label [for]="controlPrefix + '-env-editor'">เปิด .env เดิม</label>
+            <button class="button" type="button" (click)="copy('env-editor', envEditor)">คัดลอกคำสั่งเปิด .env</button>
           </div>
-          <textarea #envEditor class="manual-command" [id]="controlPrefix + '-env-editor'" readonly rows="3" wrap="soft" spellcheck="false" [value]="envEditorCommand"></textarea>
-          <p>วางข้อความนี้ แล้วแทนที่ข้อความใน <code>&lt;…&gt;</code> ด้วย secret จากขั้นก่อน ใช้เฉพาะค่า ไม่เพิ่มเครื่องหมายคำพูดรอบค่า จากนั้นบันทึกไฟล์</p>
-          <div class="command-heading">
-            <label [for]="controlPrefix + '-env-template'">ข้อความสำหรับ proxy.env</label>
-            <button class="button" type="button" (click)="copy('env-template', envTemplateOutput)">คัดลอกข้อความ proxy.env</button>
-          </div>
-          <textarea #envTemplateOutput class="manual-command" [id]="controlPrefix + '-env-template'" readonly rows="2" wrap="soft" spellcheck="false" [value]="envTemplate"></textarea>
+          <textarea #envEditor class="manual-command" [id]="controlPrefix + '-env-editor'" readonly rows="2" wrap="soft" spellcheck="false" [value]="envEditorCommand"></textarea>
+          <details>
+            <summary>ยังไม่มี ERP_API_PROXY_SECRET ใน .env</summary>
+            <p>รันคำสั่งนี้ครั้งเดียวบนเซิร์ฟเวอร์ แล้วใส่ผลที่ได้หลังเครื่องหมาย <code>=</code> ในบรรทัดด้านล่าง โดยรักษาค่าอื่นใน .env เดิม</p>
+            <div class="command-heading">
+              <label [for]="controlPrefix + '-generate'">สร้าง secret สำหรับการติดตั้งครั้งแรก</label>
+              <button class="button" type="button" (click)="copy('generate', generate)">คัดลอกคำสั่งสร้างกุญแจ</button>
+            </div>
+            <textarea #generate class="manual-command" [id]="controlPrefix + '-generate'" readonly rows="1" wrap="soft" spellcheck="false" [value]="generateCommand"></textarea>
+            <div class="command-heading">
+              <label [for]="controlPrefix + '-env-template'">เพิ่มบรรทัดนี้ใน .env เดิม</label>
+              <button class="button" type="button" (click)="copy('env-template', envTemplateOutput)">คัดลอกชื่อตัวแปร .env</button>
+            </div>
+            <textarea #envTemplateOutput class="manual-command" [id]="controlPrefix + '-env-template'" readonly rows="2" wrap="soft" spellcheck="false" [value]="envTemplate"></textarea>
+            <p>แทนข้อความใน <code>&lt;…&gt;</code> ด้วย secret จริง ใน nano กด <code>Ctrl+O</code>, <code>Enter</code> แล้ว <code>Ctrl+X</code> เพื่อบันทึกและออก ค่าจริงเก็บบนเซิร์ฟเวอร์เท่านั้น</p>
+          </details>
         </li>
       }
       @if (showNginx) {
         <li>
-          <strong>สร้างไฟล์ proxy-secret.conf สำหรับ Nginx</strong>
-          <p>ใช้ secret ค่าเดียวกับที่ ERP โหลดจาก <code>.env</code> หรือ <code>proxy.env</code> ไม่รันคำสั่งสุ่มซ้ำ คำสั่งนี้สร้างไฟล์ใหม่สิทธิ์ <code>600</code> แล้วเปิดตัวแก้ไข โดยไม่เขียนทับไฟล์เดิม</p>
+          <strong>สร้าง proxy-secret.conf จากค่าเดิม</strong>
+          @if (role === 'combined') {
+            <p>คำสั่งอ่าน <code>ERP_API_PROXY_SECRET</code> จาก <code>{{ paths.mainEnv }}</code> แล้วสร้าง <code>{{ paths.secret }}</code> ให้ครบ ไม่ต้องเปิด editor หรือใส่ secret ซ้ำ</p>
+          } @else {
+            <p>เครื่อง Nginx อ่าน .env ของเครื่อง ERP ผ่านคำสั่งนี้ไม่ได้ คำสั่งจะถาม secret เดียวกับใน .env ของ ERP ผ่าน Terminal แบบซ่อนข้อความ ใช้ค่าจากแหล่งเก็บของผู้ดูแล ไม่สุ่มใหม่หรือสร้าง .env ซ้ำบน Nginx</p>
+          }
+          <p>คำสั่งสร้างโฟลเดอร์ private ที่จำเป็นให้ ใช้ไฟล์เดิมต่อเมื่อค่าตรงกัน และหยุดเมื่อค่าขัดกัน หาก ERP ยังไม่มี secret ให้ตั้งใน .env ก่อน ไม่มีการแสดง secret หรือ reload บริการ</p>
           <div class="command-heading">
-            <label [for]="controlPrefix + '-nginx-editor'">สร้างและเปิด {{ paths.secret }}</label>
-            <button class="button" type="button" (click)="copy('nginx-editor', nginxEditor)">คัดลอกคำสั่งเปิดไฟล์ Nginx</button>
+            <label [for]="controlPrefix + '-nginx'">คำสั่งสร้างไฟล์ Nginx</label>
+            <button class="button" type="button" (click)="copy('nginx', nginx)">คัดลอกคำสั่งสร้างไฟล์ Nginx</button>
           </div>
-          <textarea #nginxEditor class="manual-command" [id]="controlPrefix + '-nginx-editor'" readonly rows="3" wrap="soft" spellcheck="false" [value]="nginxEditorCommand"></textarea>
-          <p>แทนที่ข้อความใน <code>&lt;…&gt;</code> ด้วยค่าเดียวกัน โดยเก็บเครื่องหมายคำพูดและ <code>;</code> ตามตัวอย่าง แล้วบันทึกไฟล์</p>
+          <details>
+            <summary>ดูคำสั่งสร้างไฟล์ Nginx</summary>
+            <textarea #nginx class="manual-command" [id]="controlPrefix + '-nginx'" readonly rows="10" wrap="soft" spellcheck="false" [value]="nginxCommand"></textarea>
+          </details>
+        </li>
+        <li>
+          <strong>ตรวจไฟล์แล้วให้ Nginx ใช้งาน</strong>
+          <p>โฟลเดอร์ต้องเป็น <code>drwx------</code> และไฟล์เป็น <code>-rw-------</code> คำสั่งนี้แสดงข้อมูลไฟล์โดยไม่แสดง secret</p>
           <div class="command-heading">
-            <label [for]="controlPrefix + '-nginx-template'">ข้อความสำหรับไฟล์ Nginx</label>
-            <button class="button" type="button" (click)="copy('nginx-template', nginxTemplateOutput)">คัดลอกข้อความ proxy-secret.conf</button>
+            <label [for]="controlPrefix + '-permissions'">ตรวจชื่อไฟล์และสิทธิ์</label>
+            <button class="button" type="button" (click)="copy('permissions', permissions)">คัดลอกคำสั่งตรวจสิทธิ์</button>
           </div>
-          <textarea #nginxTemplateOutput class="manual-command" [id]="controlPrefix + '-nginx-template'" readonly rows="2" wrap="soft" spellcheck="false" [value]="nginxTemplate"></textarea>
+          <textarea #permissions class="manual-command" [id]="controlPrefix + '-permissions'" readonly rows="2" wrap="soft" spellcheck="false" [value]="permissionsCommand"></textarea>
+          <p>ให้ config Nginx เดิมใช้ <code>include {{ paths.secret }};</code> ตามพาธที่ Nginx มองเห็นจริง ถ้าอยู่ใน container ให้ mount ไฟล์นี้ก่อน แล้วทำขั้น CA และตรวจ Nginx ต่อไป</p>
         </li>
       }
-      <li>
-        <strong>ตรวจชื่อไฟล์และสิทธิ์ก่อนทำขั้นถัดไป</strong>
-        <p>โฟลเดอร์ต้องแสดง <code>drwx------</code> และไฟล์ที่สร้างต้องแสดง <code>-rw-------</code> ตรวจค่าในตัวแก้ไขบนเซิร์ฟเวอร์ให้ตรงกัน คำสั่งนี้แสดงเฉพาะข้อมูลไฟล์ ไม่แสดง secret</p>
-        <div class="command-heading">
-          <label [for]="controlPrefix + '-permissions'">คำสั่งตรวจสิทธิ์</label>
-          <button class="button" type="button" (click)="copy('permissions', permissions)">คัดลอกคำสั่งตรวจสิทธิ์</button>
-        </div>
-        <textarea #permissions class="manual-command" [id]="controlPrefix + '-permissions'" readonly rows="2" wrap="soft" spellcheck="false" [value]="permissionsCommand"></textarea>
-      </li>
-      <li>
-        <strong>นำไฟล์ไปใช้กับบริการเดิม</strong>
-        @if (showERP) {
-          <p>หากสร้าง <code>proxy.env</code> เป็นแหล่งตั้งค่าใหม่ ให้เพิ่ม <code>{{ paths.env }}</code> เป็นรายการใน <code>env_file</code> ของ service ERP เดิม โดยรักษารายการ <code>.env</code> และไฟล์อื่นที่มีอยู่ ถ้า <code>.env</code> เดิมมี secret แล้ว ให้ใช้แหล่งเดิมและข้ามการเพิ่มนี้</p>
-        }
-        @if (showNginx) {
-          <p>ให้ config Nginx เดิม include ไฟล์นี้ด้วย <code>include {{ paths.secret }};</code> ใช้พาธที่ Nginx มองเห็นจริง ถ้า Nginx อยู่ใน container ต้อง mount ไฟล์ให้ก่อน</p>
-        }
-        <p>ทำขั้น CA, ค่า ERP และตรวจ Nginx ด้านล่างต่อ การสร้างไฟล์อย่างเดียวยังไม่โหลดค่าเข้าบริการ</p>
-      </li>
+      @if (showERP) {
+        <li>
+          <strong>ให้ ERP โหลด .env เดิม</strong>
+          <p>ใช้รายการ <code>env_file</code> ของ .env ที่มีอยู่แล้วใน Compose ไม่ต้องเพิ่มไฟล์ env อีกแห่ง จากนั้นทำขั้น CA และค่าร่วมด้านล่างต่อ</p>
+          <details>
+            <summary>เคยเพิ่ม proxy.env ใน Compose ไปแล้ว</summary>
+            <p>ย้าย secret ค่าเดิมมาไว้ใน .env แล้วเอารายการ proxy.env ออกจาก env_file เพื่อไม่ให้โหลดค่าทับกัน คำสั่งนี้ไม่ย้ายหรือลบไฟล์เดิมให้</p>
+          </details>
+        </li>
+      }
     </ol>
   }
   <p class="feedback" role="status" aria-live="polite">{{ feedback() }}</p>

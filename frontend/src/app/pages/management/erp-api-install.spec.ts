@@ -1,6 +1,6 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -13,6 +13,7 @@ let intermediateTrust: GatewayClientTrust;
 let pin: string;
 let intermediatePin: string;
 const sandboxes: string[] = [];
+const fixtureProxySecret = "a".repeat(64);
 const rtkBinary = process.env.PATH!.split(":").map((path) => join(path, "rtk")).find(existsSync)!;
 
 function openssl(args: string[]): Buffer {
@@ -59,9 +60,10 @@ function identity(directory: string, withIntermediate = false): { trust: Gateway
   };
 }
 
-function sandbox(): string {
+function sandbox(withSecret = true): string {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "erp-install-script-")));
   sandboxes.push(root);
+  if (withSecret) writeFileSync(join(root, ".env"), "DATABASE_URL=keep-me\nERP_API_PROXY_SECRET=" + fixtureProxySecret + "\n", { mode: 0o600 });
   return root;
 }
 
@@ -140,7 +142,7 @@ afterAll(() => {
 describe("copyable ERP API install scripts", () => {
   it("prepares local files before proxy-peer discovery without clearing existing trusted CIDRs", () => {
     const root = sandbox();
-    const original = "DATABASE_URL=keep-me\nERP_API_TRUSTED_PROXY_CIDRS=172.18.0.7/32\n";
+    const original = "DATABASE_URL=keep-me\nERP_API_PROXY_SECRET=" + fixtureProxySecret + "\nERP_API_TRUSTED_PROXY_CIDRS=172.18.0.7/32\n";
     writeFileSync(join(root, ".env"), original);
     for (const trustedProxyCidrs of ["", " \t\n"]) {
       const result = build(root, { trustedProxyCidrs });
@@ -153,7 +155,7 @@ describe("copyable ERP API install scripts", () => {
     }
     const execution = run(build(root, { trustedProxyCidrs: "" }).script);
     expect(execution.status, execution.stderr).toBe(0);
-    expect(existsSync(join(root, "private/proxy.env"))).toBe(true);
+    expect(existsSync(join(root, "private/proxy.env"))).toBe(false);
     expect(existsSync(join(root, "private/proxy-secret.conf"))).toBe(true);
     expect(existsSync(join(root, "certs/gateway-client-ca.crt.pem"))).toBe(true);
     expect(readFileSync(join(root, ".env"), "utf8")).toBe(original);
@@ -175,30 +177,35 @@ describe("copyable ERP API install scripts", () => {
     }
   });
 
-  it("creates a matched private pair, readable public CA and literal Nginx candidate; reruns retain them", () => {
+  it("derives the Nginx include from the existing .env and retains it, the CA and candidate on reruns", () => {
     const root = sandbox();
+    const original = readFileSync(join(root, ".env"), "utf8");
+    const envModified = statSync(join(root, ".env")).mtimeMs;
     const result = build(root);
     expect(result.errors).toEqual({});
     const first = run(result.script);
     expect(first.status, first.stderr).toBe(0);
     const privateRoot = join(root, "private");
-    const env = readFileSync(join(privateRoot, "proxy.env"), "utf8");
-    const secret = /^ERP_API_PROXY_SECRET=([a-f0-9]{64})\n$/.exec(env)![1];
-    expect(readFileSync(join(privateRoot, "proxy-secret.conf"), "utf8")).toBe('proxy_set_header X-ERP-Proxy-Secret "' + secret + '";\n');
-    expect(first.stdout + first.stderr).not.toContain(secret);
+    const conf = 'proxy_set_header X-ERP-Proxy-Secret "' + fixtureProxySecret + '";\n';
+    expect(readFileSync(join(privateRoot, "proxy-secret.conf"), "utf8")).toBe(conf);
+    expect(existsSync(join(privateRoot, "proxy.env"))).toBe(false);
+    expect(result.script).not.toContain("proxy.env");
+    expect(result.compose).not.toContain("proxy.env");
+    expect(first.stdout + first.stderr).not.toContain(fixtureProxySecret);
     expect(statSync(privateRoot).mode & 0o777).toBe(0o700);
-    expect(statSync(join(privateRoot, "proxy.env")).mode & 0o777).toBe(0o600);
     expect(statSync(join(privateRoot, "proxy-secret.conf")).mode & 0o777).toBe(0o600);
     expect(statSync(join(root, "certs")).mode & 0o777).toBe(0o755);
     expect(statSync(join(root, "certs/gateway-client-ca.crt.pem")).mode & 0o777).toBe(0o644);
     const candidate = readFileSync(join(root, "erp-api.nginx.conf.example"), "utf8");
     expect(candidate).toContain("proxy_set_header Host $host;");
     expect(candidate).toContain("$ssl_client_verify != SUCCESS");
-    const modified = statSync(join(privateRoot, "proxy.env")).mtimeMs;
+    const modified = statSync(join(privateRoot, "proxy-secret.conf")).mtimeMs;
     const retry = run(result.script);
     expect(retry.status, retry.stderr).toBe(0);
-    expect(readFileSync(join(privateRoot, "proxy.env"), "utf8")).toBe(env);
-    expect(statSync(join(privateRoot, "proxy.env")).mtimeMs).toBe(modified);
+    expect(readFileSync(join(privateRoot, "proxy-secret.conf"), "utf8")).toBe(conf);
+    expect(statSync(join(privateRoot, "proxy-secret.conf")).mtimeMs).toBe(modified);
+    expect(readFileSync(join(root, ".env"), "utf8")).toBe(original);
+    expect(statSync(join(root, ".env")).mtimeMs).toBe(envModified);
     expect(retry.stdout).toContain("Retained:");
   });
 
@@ -215,35 +222,60 @@ describe("copyable ERP API install scripts", () => {
     expect(reordered.status, reordered.stderr).toBe(0);
   });
 
-  it("prompts privately for a shared secret on separate ERP/Nginx servers and creates only role files", () => {
+  it("uses the ERP .env without prompting or private files, and prompts privately on a separate Nginx host", () => {
     const secret = "Shared_Administrator_Secret_0123456789";
     const erpRoot = sandbox();
-    const nginxRoot = sandbox();
+    const original = "DATABASE_URL=keep-me\nERP_API_PROXY_SECRET=" + secret + "\n";
+    writeFileSync(join(erpRoot, ".env"), original);
+    const nginxRoot = sandbox(false);
     const erp = build(erpRoot, { role: "erp" });
     const nginx = build(nginxRoot, { role: "nginx" }, {
       backendHost: "10.20.30.40", backendScheme: "https",
       backendTLSName: "erp.internal.example.org", backendCAPath: "/srv/tls/erp-server-ca.pem",
     });
-    const erpRun = runWithSecret(erp.script, secret);
+    const erpRun = run(erp.script);
     const nginxRun = runWithSecret(nginx.script, secret);
-    expect(erpRun.status, erpRun.output).toBe(0);
+    expect(erpRun.status, erpRun.stderr).toBe(0);
     expect(nginxRun.status, nginxRun.output).toBe(0);
-    expect(erpRun.sent && nginxRun.sent).toBe(true);
-    expect(erpRun.output + nginxRun.output).not.toContain(secret);
-    expect(readFileSync(join(erpRoot, "private/proxy.env"), "utf8")).toContain(secret);
+    expect(nginxRun.sent).toBe(true);
+    expect(erpRun.stdout + erpRun.stderr + nginxRun.output).not.toContain(secret);
+    expect(readFileSync(join(erpRoot, ".env"), "utf8")).toBe(original);
+    expect(existsSync(join(erpRoot, "certs/gateway-client-ca.crt.pem"))).toBe(true);
+    expect(existsSync(join(erpRoot, "private"))).toBe(false);
     expect(readFileSync(join(nginxRoot, "private/proxy-secret.conf"), "utf8")).toContain(secret);
     expect(existsSync(join(erpRoot, "private/proxy-secret.conf"))).toBe(false);
     expect(existsSync(join(erpRoot, "erp-api.nginx.conf.example"))).toBe(false);
     expect(existsSync(join(nginxRoot, "private/proxy.env"))).toBe(false);
+    expect(existsSync(join(nginxRoot, ".env"))).toBe(false);
+    expect(existsSync(join(nginxRoot, "certs/gateway-client-ca.crt.pem"))).toBe(true);
+    expect(existsSync(join(nginxRoot, "erp-api.nginx.conf.example"))).toBe(true);
     expect(nginx.env).toBe("");
     expect(nginx.compose).toBe("");
     expect(run(erp.script).status).toBe(0);
-    expect(run(nginx.script).status).toBe(0);
+    const retry = runWithSecret(nginx.script, secret);
+    expect(retry.status, retry.output).toBe(0);
+    expect(retry.output).not.toContain(secret);
   }, 15_000);
 
   it("rejects direct HTTP to separate hosts while allowing a loopback protected-tunnel endpoint", () => {
     expect(build(sandbox(), { role: "nginx" }, { backendHost: "10.20.30.40" }).errors.transport).toBeTruthy();
     expect(build(sandbox(), { role: "nginx" }, { backendHost: "127.0.0.1" }).errors).toEqual({});
+  });
+
+  it("uses a local Nginx .env secret without prompting or modifying the file", () => {
+    const root = sandbox();
+    const original = readFileSync(join(root, ".env"), "utf8");
+    const result = build(root, { role: "nginx" });
+    const execution = run(result.script);
+    expect(execution.status, execution.stderr).toBe(0);
+    expect(readFileSync(join(root, ".env"), "utf8")).toBe(original);
+    expect(readFileSync(join(root, "private/proxy-secret.conf"), "utf8")).toBe('proxy_set_header X-ERP-Proxy-Secret "' + fixtureProxySecret + '";\n');
+    expect(existsSync(join(root, "private/proxy.env"))).toBe(false);
+    expect(existsSync(join(root, "certs/gateway-client-ca.crt.pem"))).toBe(true);
+    expect(existsSync(join(root, "erp-api.nginx.conf.example"))).toBe(true);
+    expect(result.env).toBe("");
+    expect(result.compose).toBe("");
+    expect(execution.stdout + execution.stderr).not.toContain(fixtureProxySecret);
   });
 
   it("uses existing compose-api .env/template and CA layout without private files or changing .env", () => {
@@ -272,66 +304,105 @@ describe("copyable ERP API install scripts", () => {
       const execution = run(result.script);
       expect(execution.status, execution.stderr).toBe(0);
       expect(readFileSync(join(root, ".env"), "utf8")).toBe(original);
-      expect(readFileSync(join(root, "private/proxy.env"), "utf8")).toBe("ERP_API_PROXY_SECRET=" + secret + "\n");
+      expect(existsSync(join(root, "private/proxy.env"))).toBe(false);
+      expect(readFileSync(join(root, "private/proxy-secret.conf"), "utf8")).toBe('proxy_set_header X-ERP-Proxy-Secret "' + secret + '";\n');
       expect(execution.stdout + execution.stderr).not.toContain(secret);
-      expect(result.compose).toContain("OMIT the following entry when the existing .env already owns ERP_API_PROXY_SECRET");
+      expect(result.compose).not.toContain("proxy.env");
     }
-    const root = sandbox();
-    const script = build(root).script;
-    expect(run(script).status).toBe(0);
-    const originalPair = readFileSync(join(root, "private/proxy.env"), "utf8");
-    writeFileSync(join(root, ".env"), "ERP_API_PROXY_SECRET=" + secret + "\n");
-    expect(run(script).status).not.toBe(0);
-    expect(readFileSync(join(root, "private/proxy.env"), "utf8")).toBe(originalPair);
   }, 15_000);
 
-  it("does not interleave independently generated private pairs during concurrent publication", async () => {
+  it("ignores an existing proxy.env and uses only the deployment .env without modifying either file", () => {
     const root = sandbox();
+    const original = readFileSync(join(root, ".env"), "utf8");
+    mkdirSync(join(root, "private"), { mode: 0o700 });
+    const legacyPath = join(root, "private/proxy.env");
+    const legacy = "not a valid secret file; do not read or rewrite\n";
+    writeFileSync(legacyPath, legacy, { mode: 0o666 });
+    chmodSync(legacyPath, 0o666);
+    const modified = statSync(legacyPath).mtimeMs;
+    const result = build(root);
+    expect(result.script).not.toContain("proxy.env");
+    expect(result.compose).not.toContain("proxy.env");
+    const execution = run(result.script);
+    expect(execution.status, execution.stderr).toBe(0);
+    expect(readFileSync(join(root, "private/proxy-secret.conf"), "utf8")).toBe('proxy_set_header X-ERP-Proxy-Secret "' + fixtureProxySecret + '";\n');
+    expect(readFileSync(join(root, ".env"), "utf8")).toBe(original);
+    expect(readFileSync(legacyPath, "utf8")).toBe(legacy);
+    expect(statSync(legacyPath).mtimeMs).toBe(modified);
+    expect(statSync(legacyPath).mode & 0o777).toBe(0o666);
+    expect(execution.stdout + execution.stderr).not.toContain(fixtureProxySecret);
+  });
+
+  it("publishes one .env-derived include without duplicate or mismatched files during concurrent runs", async () => {
+    const root = sandbox();
+    const original = readFileSync(join(root, ".env"), "utf8");
     mkdirSync(join(root, "certs"), { mode: 0o755 });
     writeFileSync(join(root, "certs/gateway-client-ca.crt.pem"), trust.ca_pem!, { mode: 0o644 });
     const bin = sandbox();
-    const barrierA = join(bin, "ready-a");
-    const barrierB = join(bin, "ready-b");
-    writeFileSync(join(bin, "ln"), '#!/bin/sh\n/bin/ln "$@" || exit\ncase "$2" in */proxy.env) /bin/sleep .4;; esac\n', { mode: 0o755 });
-    const publication = 'publish "$erp_work/proxy.env" "$erp_env_file" 600';
+    writeFileSync(join(bin, "ln"), [
+      "#!/bin/sh",
+      'case "$2" in */proxy-secret.conf)',
+      "  (",
+      '    : > "' + bin + '/ready.$$"',
+      "    erp_wait=0",
+      "    while :; do",
+      '      set -- "' + bin + '"/ready.*',
+      '      [ "$#" -ge 2 ] && break',
+      "      erp_wait=$((erp_wait + 1))",
+      '      [ "$erp_wait" -lt 500 ] || exit 99',
+      "      /bin/sleep .01",
+      "    done",
+      "  ) || exit",
+      "esac",
+      'exec /bin/ln "$@"',
+      "",
+    ].join("\n"), { mode: 0o755 });
     const script = build(root).script;
-    const ready = (own: string, other: string) => 'printf ready > "' + own + '"\nwhile [ ! -e "' + other + '" ]; do /bin/sleep .01; done\n';
-    const first = script.replace(publication, ready(barrierA, barrierB) + publication);
-    const second = script.replace(publication, ready(barrierB, barrierA) + "/bin/sleep .1\n" + publication);
     const env = { ...process.env, PATH: bin + ":" + process.env.PATH };
-    const executions = await Promise.all([runAsync(first, env), runAsync(second, env)]);
+    const executions = await Promise.all([runAsync(script, env), runAsync(script, env)]);
     expect(executions.some((execution) => execution.status === 0), JSON.stringify(executions)).toBe(true);
-    expect(executions.some((execution) => execution.status !== 0)).toBe(true);
-    const secret = readFileSync(join(root, "private/proxy.env"), "utf8").trim().split("=")[1];
-    expect(readFileSync(join(root, "private/proxy-secret.conf"), "utf8")).toBe('proxy_set_header X-ERP-Proxy-Secret "' + secret + '";\n');
-    expect(executions.map((execution) => execution.stdout + execution.stderr).join("")).not.toContain(secret);
-  });
-
-  it("stops compose-api with missing or conflicting main-env secret before publishing anything", () => {
-    const root = sandbox();
-    const script = build(root, { deployment: "compose-api" }).script;
-    expect(run(script).status).not.toBe(0);
-    expect(existsSync(join(root, "secrets"))).toBe(false);
-    writeFileSync(join(root, ".env"), "ERP_API_PROXY_SECRET=\n");
-    const blank = run(script);
-    expect(blank.status).not.toBe(0);
-    expect(blank.stderr).toContain("Set ERP_API_PROXY_SECRET in the existing deployment .env");
-    expect(existsSync(join(root, "secrets"))).toBe(false);
-    writeFileSync(join(root, ".env"), "ERP_API_PROXY_SECRET=" + "b".repeat(64) + "\nERP_API_PROXY_SECRET=" + "c".repeat(64) + "\n");
-    expect(run(script).status).not.toBe(0);
-    expect(existsSync(join(root, "secrets"))).toBe(false);
-  });
-
-  it("treats a blank optional host .env secret as unset and generates a matched pair", () => {
-    const root = sandbox();
-    const original = "DATABASE_URL=keep-me\nERP_API_PROXY_SECRET=\n";
-    writeFileSync(join(root, ".env"), original);
-    const execution = run(build(root).script);
-    expect(execution.status, execution.stderr).toBe(0);
+    expect(readdirSync(bin).filter((name) => name.startsWith("ready."))).toHaveLength(2);
+    expect(readFileSync(join(root, "private/proxy-secret.conf"), "utf8")).toBe('proxy_set_header X-ERP-Proxy-Secret "' + fixtureProxySecret + '";\n');
+    expect(readdirSync(join(root, "private"))).toEqual(["proxy-secret.conf"]);
     expect(readFileSync(join(root, ".env"), "utf8")).toBe(original);
-    const env = readFileSync(join(root, "private/proxy.env"), "utf8");
-    expect(env).toMatch(/^ERP_API_PROXY_SECRET=[a-f0-9]{64}\n$/);
-    expect(readFileSync(join(root, "private/proxy-secret.conf"), "utf8")).toContain(env.trim().split("=")[1]);
+    expect(executions.map((execution) => execution.stdout + execution.stderr).join("")).not.toContain(fixtureProxySecret);
+  }, 15_000);
+
+  for (const changes of [{ role: "combined" }, { role: "erp" }, { deployment: "compose-api" }] satisfies Partial<ErpApiInstallDraft>[]) {
+    it("requires a valid existing deployment .env secret before publication for " + (changes.deployment || changes.role), () => {
+      for (const original of [
+        null,
+        "DATABASE_URL=keep-me\n",
+        "DATABASE_URL=keep-me\nERP_API_PROXY_SECRET=\n",
+        'ERP_API_PROXY_SECRET="" # empty\n',
+        "ERP_API_PROXY_SECRET=too-short\n",
+        "ERP_API_PROXY_SECRET=" + "b".repeat(64) + "\nERP_API_PROXY_SECRET=" + "c".repeat(64) + "\n",
+      ]) {
+        const root = sandbox(false);
+        if (original !== null) writeFileSync(join(root, ".env"), original);
+        const execution = run(build(root, changes).script);
+        expect(execution.status, JSON.stringify({ changes, original, stderr: execution.stderr })).not.toBe(0);
+        expect(existsSync(join(root, "private"))).toBe(false);
+        expect(existsSync(join(root, "certs"))).toBe(false);
+        expect(existsSync(join(root, "secrets"))).toBe(false);
+        expect(existsSync(join(root, "erp-api.nginx.conf.example"))).toBe(false);
+        if (original !== null) expect(readFileSync(join(root, ".env"), "utf8")).toBe(original);
+        else expect(existsSync(join(root, ".env"))).toBe(false);
+      }
+    }, 15_000);
+  }
+
+  it("does not fall back to a valid proxy.env when the deployment .env secret is absent", () => {
+    const root = sandbox(false);
+    mkdirSync(join(root, "private"), { mode: 0o700 });
+    const legacy = "ERP_API_PROXY_SECRET=" + fixtureProxySecret + "\n";
+    writeFileSync(join(root, "private/proxy.env"), legacy, { mode: 0o600 });
+    const execution = run(build(root).script);
+    expect(execution.status).not.toBe(0);
+    expect(existsSync(join(root, "certs"))).toBe(false);
+    expect(existsSync(join(root, "private/proxy-secret.conf"))).toBe(false);
+    expect(readFileSync(join(root, "private/proxy.env"), "utf8")).toBe(legacy);
+    expect(execution.stdout + execution.stderr).not.toContain(fixtureProxySecret);
   });
 
   it("rejects wrong CA fingerprint or active SPKI before creating installation paths", () => {
@@ -346,17 +417,30 @@ describe("copyable ERP API install scripts", () => {
     }
   });
 
-  it("preserves an incomplete or conflicting private pair and refuses changed CA/candidates", () => {
-    const root = sandbox();
-    mkdirSync(join(root, "private"), { mode: 0o700 });
-    const env = "ERP_API_PROXY_SECRET=" + "a".repeat(64) + "\n";
-    writeFileSync(join(root, "private/proxy.env"), env, { mode: 0o600 });
-    const script = build(root).script;
-    expect(run(script).status).not.toBe(0);
-    expect(existsSync(join(root, "certs"))).toBe(false);
-    expect(readFileSync(join(root, "private/proxy.env"), "utf8")).toBe(env);
-    writeFileSync(join(root, "private/proxy-secret.conf"), 'proxy_set_header X-ERP-Proxy-Secret "' + "b".repeat(64) + '";\n', { mode: 0o600 });
-    expect(run(script).status).not.toBe(0);
+  it("preserves conflicting or malformed existing includes and refuses publication", () => {
+    for (const conf of [
+      'proxy_set_header X-ERP-Proxy-Secret "' + "b".repeat(64) + '";\n',
+      'proxy_set_header X-ERP-Proxy-Secret "' + fixtureProxySecret + '";\ninclude other.conf;\n',
+      'proxy_set_header X-ERP-Proxy-Secret "too-short";\n',
+      "keep existing configuration\n",
+    ]) {
+      const root = sandbox();
+      const original = readFileSync(join(root, ".env"), "utf8");
+      mkdirSync(join(root, "private"), { mode: 0o700 });
+      writeFileSync(join(root, "private/proxy-secret.conf"), conf, { mode: 0o600 });
+      const execution = run(build(root).script);
+      expect(execution.status).not.toBe(0);
+      expect(existsSync(join(root, "certs"))).toBe(false);
+      expect(existsSync(join(root, "erp-api.nginx.conf.example"))).toBe(false);
+      expect(existsSync(join(root, "private/proxy.env"))).toBe(false);
+      expect(readFileSync(join(root, "private/proxy-secret.conf"), "utf8")).toBe(conf);
+      expect(readFileSync(join(root, ".env"), "utf8")).toBe(original);
+      expect(execution.stdout + execution.stderr).not.toContain(fixtureProxySecret);
+      expect(execution.stdout + execution.stderr).not.toContain("b".repeat(64));
+    }
+  }, 15_000);
+
+  it("refuses changed CA bundles and Nginx candidates without overwriting them", () => {
     const other = sandbox();
     const installed = build(other);
     expect(run(installed.script).status).toBe(0);
@@ -368,14 +452,23 @@ describe("copyable ERP API install scripts", () => {
     writeFileSync(join(caRoot, "certs/gateway-client-ca.crt.pem"), intermediateTrust.ca_pem!);
     expect(run(build(caRoot).script).status).not.toBe(0);
     expect(existsSync(join(caRoot, "private"))).toBe(false);
-  }, 15_000); // Five real shell/OpenSSL executions also run under the full-suite CPU load.
+  }, 15_000);
 
   it("rejects symlink ancestors/destinations and unsafe private permissions", () => {
     const victim = sandbox();
     const root = sandbox();
     symlinkSync(victim, join(root, "private"));
     expect(run(build(root).script).status).not.toBe(0);
-    expect(existsSync(join(victim, "proxy.env"))).toBe(false);
+    expect(existsSync(join(victim, "proxy-secret.conf"))).toBe(false);
+    const confRoot = sandbox();
+    mkdirSync(join(confRoot, "private"), { mode: 0o700 });
+    const victimConf = join(victim, "existing.conf");
+    const originalConf = 'proxy_set_header X-ERP-Proxy-Secret "' + fixtureProxySecret + '";\n';
+    writeFileSync(victimConf, originalConf, { mode: 0o600 });
+    symlinkSync(victimConf, join(confRoot, "private/proxy-secret.conf"));
+    expect(run(build(confRoot).script).status).not.toBe(0);
+    expect(readFileSync(victimConf, "utf8")).toBe(originalConf);
+    expect(existsSync(join(confRoot, "certs"))).toBe(false);
     const caRoot = sandbox();
     mkdirSync(join(caRoot, "certs"));
     symlinkSync(join(victim, "missing.pem"), join(caRoot, "certs/gateway-client-ca.crt.pem"));
@@ -385,7 +478,16 @@ describe("copyable ERP API install scripts", () => {
     mkdirSync(join(modes, "private"), { mode: 0o755 });
     chmodSync(join(modes, "private"), 0o755);
     expect(run(build(modes).script).status).not.toBe(0);
-  });
+    const confModes = sandbox();
+    mkdirSync(join(confModes, "private"), { mode: 0o700 });
+    const confPath = join(confModes, "private/proxy-secret.conf");
+    writeFileSync(confPath, originalConf, { mode: 0o644 });
+    chmodSync(confPath, 0o644);
+    expect(run(build(confModes).script).status).not.toBe(0);
+    expect(readFileSync(confPath, "utf8")).toBe(originalConf);
+    expect(statSync(confPath).mode & 0o777).toBe(0o644);
+    expect(existsSync(join(confModes, "certs"))).toBe(false);
+  }, 15_000);
 
   it("rejects public/private containment and collisions with live env/TLS paths before emitting commands", () => {
     const root = sandbox();

@@ -70,7 +70,8 @@ function sq(value: string): string {
 
 // Every interpolated path is validated before reaching this POSIX-shell template.
 // Secrets are created/read on the destination only; none are generated in a browser.
-const shellHelpers = [
+function shellHelpers(dependencies = "openssl mktemp mkdir chmod cat cmp ln rm dirname sed tr wc stat awk sort"): string[] {
+  return [
   "set -eu",
   "umask 077",
   'erp_work=""',
@@ -84,7 +85,7 @@ const shellHelpers = [
   "}",
   "trap cleanup EXIT",
   "trap 'exit 1' HUP INT TERM",
-  "for erp_command in openssl mktemp mkdir chmod cat cmp ln rm dirname sed tr wc stat awk sort; do",
+  "for erp_command in " + dependencies + "; do",
   '  command -v "$erp_command" >/dev/null 2>&1 || fail "Missing dependency: $erp_command; install it using the server administration process."',
   "done",
   'erp_work=$(mktemp -d "/tmp/erp-api-install.XXXXXX") || fail "Cannot create temporary directory."',
@@ -110,12 +111,6 @@ const shellHelpers = [
   "private_mode() {",
   '  if erp_mode=$(stat -c "%a" "$1" 2>/dev/null); then :; else erp_mode=$(stat -f "%Lp" "$1" 2>/dev/null) || fail "Cannot inspect private permissions."; fi',
   '  [ "$erp_mode" = "$2" ] || fail "Private permissions need review before retry: $1 (expected $2)."',
-  "}",
-  "read_env_secret() {",
-  "  erp_secret=$(sed -n 's/^ERP_API_PROXY_SECRET=//p' \"$erp_env_file\")",
-  '  valid_secret "$erp_secret"',
-  '  printf "ERP_API_PROXY_SECRET=%s\\n" "$erp_secret" | cmp -s - "$erp_env_file" || fail "Invalid or conflicting proxy.env; preserve the existing files and review them."',
-  '  private_mode "$erp_env_file" 600',
   "}",
   "read_conf_secret() {",
   "  erp_conf_secret=$(sed -n 's/^proxy_set_header X-ERP-Proxy-Secret \"\\(.*\\)\";$/\\1/p' \"$erp_secret_file\")",
@@ -171,7 +166,73 @@ const shellHelpers = [
   '  rm -f "$erp_publish_tmp"; erp_publish_tmp=""',
   '  printf "Created: %s\\n" "$erp_target"',
   "}",
+  ];
+}
+
+function proxySecretSource(role: ErpApiInstallDraft["role"]): string[] {
+  return [
+    "read_main_secret",
+    ...(role === "nginx" ? [
+      'if [ -n "$erp_main_secret" ]; then erp_secret=$erp_main_secret; else ask_secret; fi',
+    ] : [
+      '[ -n "$erp_main_secret" ] || fail "Set ERP_API_PROXY_SECRET in the existing ERP .env before creating files."',
+      'erp_secret=$erp_main_secret',
+    ]),
+  ];
+}
+
+const checkProxySecretFile = [
+  'check_file "$erp_secret_file"',
+  'if [ -e "$erp_private_dir" ]; then private_mode "$erp_private_dir" 700; fi',
+  'if [ -e "$erp_secret_file" ]; then read_conf_secret; [ "$erp_secret" = "$erp_conf_secret" ] || fail "Existing Nginx proxy secret conflicts with ERP .env; preserve it for review."; fi',
 ];
+
+export function buildErpApiProxySecretFile(
+  config: ReturnType<typeof buildErpApiConfig> | undefined,
+  role: ErpApiInstallDraft["role"],
+) {
+  const root = config?.values.rootPath || "";
+  const secret = config?.values.secretPath || "";
+  const directory = secret.slice(0, secret.lastIndexOf("/"));
+  const mainEnv = root + "/.env";
+  const paths = { root, directory, mainEnv, secret };
+  const invalid = (error: string) => ({ paths, error, script: "" });
+  if (!absolutePath(root) || config?.errors.rootPath || !["combined", "erp", "nginx"].includes(role)) {
+    return invalid("ระบุโฟลเดอร์หน่วยงานเป็นพาธเต็มที่ถูกต้องก่อนสร้างไฟล์");
+  }
+  if (role === "erp") return { paths, error: "", script: "" };
+  if (!absolutePath(secret) || !absolutePath(directory) || config?.errors.secretPath) {
+    return invalid("ระบุพาธ proxy-secret.conf ใต้โฟลเดอร์ private ที่ถูกต้อง ไม่ใช้โฟลเดอร์ราก /");
+  }
+  const overlaps = (a: string, b: string) => a === b || a.startsWith(b + "/") || b.startsWith(a + "/");
+  const reserved = [mainEnv, config!.values.caPath, config!.values.certificatePath, config!.values.certificateKeyPath];
+  if (reserved.some((path) => path && (overlaps(secret, path) || path === directory || path.startsWith(directory + "/")))) {
+    return invalid("แยกไฟล์ Nginx ออกจาก .env, CA และใบรับรอง/กุญแจ HTTPS เดิม");
+  }
+  return {
+    paths, error: "",
+    script: [
+      "sh <<'ERP_API_PROXY_SECRET_FILE'",
+      ...shellHelpers("mktemp mkdir chmod cat cmp ln rm dirname sed tr wc stat awk"),
+      "erp_root=" + sq(root),
+      "erp_main_env=" + sq(mainEnv),
+      "erp_private_dir=" + sq(directory),
+      "erp_secret_file=" + sq(secret),
+      "erp_ca_file=''",
+      'check_parent "$erp_root"',
+      '[ -d "$erp_root" ] || fail "ERP installation directory must already exist."',
+      ...proxySecretSource(role),
+      ...checkProxySecretFile,
+      "printf 'proxy_set_header X-ERP-Proxy-Secret \"%s\";\\n' \"$erp_secret\" > \"$erp_work/proxy-secret.conf\"",
+      'check_parent "$erp_private_dir"',
+      '(umask 077; mkdir -p -m 700 "$erp_private_dir") || fail "Cannot create private directory."',
+      'publish "$erp_work/proxy-secret.conf" "$erp_secret_file" 600',
+      'printf "%s\\n" "Prepared Nginx include only; ERP .env was not modified. No service was restarted."',
+      "ERP_API_PROXY_SECRET_FILE",
+      "",
+    ].join("\n"),
+  };
+}
 
 export function buildErpApiInstall(
   config: ReturnType<typeof buildErpApiConfig>,
@@ -212,14 +273,13 @@ export function buildErpApiInstall(
   const caContainerPath = composeAPI ? "/etc/erp-api/ca/gateway-client-ca.crt.pem" : draft.erpCaPath;
   const secretPath = values.secretPath;
   const privateDir = secretPath.slice(0, secretPath.lastIndexOf("/"));
-  const envFile = privateDir + "/proxy.env";
   const candidate = root + "/erp-api.nginx.conf.example";
   const mainEnv = root + "/.env";
   if (!composeAPI && !absolutePath(privateDir)) {
     errors.config = "เลือกโฟลเดอร์ส่วนตัวสำหรับ proxy secret ที่อยู่ใต้พาธเต็ม ไม่ใช้โฟลเดอร์ราก /";
     return empty;
   }
-  const outputs = composeAPI ? [caPath] : [caPath, envFile, secretPath, ...(needsNginx ? [candidate] : [])];
+  const outputs = [caPath, ...(needsNginx ? [secretPath, candidate] : [])];
   const reserved = [mainEnv, values.certificatePath, values.certificateKeyPath];
   const overlaps = (left: string, right: string) => left === right || left.startsWith(right + "/") || right.startsWith(left + "/");
   if (outputs.some((path, index) => outputs.slice(index + 1).some((other) => overlaps(path, other))
@@ -230,10 +290,9 @@ export function buildErpApiInstall(
   }
   const lines = [
     "sh <<'ERP_API_INSTALL'",
-    ...shellHelpers,
+    ...shellHelpers(),
     "erp_root=" + sq(root),
     "erp_ca_file=" + sq(caPath),
-    "erp_env_file=" + sq(envFile),
     "erp_secret_file=" + sq(secretPath),
     "erp_private_dir=" + sq(privateDir),
     "erp_candidate=" + sq(candidate),
@@ -265,69 +324,28 @@ export function buildErpApiInstall(
     '  certificate_set "$erp_ca_file" "$erp_work/existing-ca-set"',
     '  cmp -s "$erp_work/existing-ca-set" "$erp_work/expected-ca-set" || fail "Existing CA conflicts with active Gateway CA bundle; preserved it for review."',
     "fi",
-    "read_main_secret",
+    ...proxySecretSource(draft.role),
   ];
-  if (composeAPI) {
+  if (needsNginx) {
     lines.push(
-      '[ -n "$erp_main_secret" ] || fail "Set ERP_API_PROXY_SECRET in the existing deployment .env before running this script."',
-      'printf "%s\\n" "Using the proxy secret already configured in deployment .env; no extra secret files created."',
-    );
-  } else {
-    lines.push(
-      'check_file "$erp_env_file"; check_file "$erp_secret_file"',
-      'if [ -e "$erp_private_dir" ]; then private_mode "$erp_private_dir" 700; fi',
-    );
-    if (needsNginx) lines.push(
+      ...checkProxySecretFile,
       'check_file "$erp_candidate"',
       "cat > \"$erp_work/nginx.conf\" <<'ERP_NGINX_CONFIG'",
       config.config.trimEnd(),
       "ERP_NGINX_CONFIG",
       'if [ -e "$erp_candidate" ]; then cmp -s "$erp_work/nginx.conf" "$erp_candidate" || fail "Existing Nginx candidate differs; preserved it. Review before retry."; fi',
+      "printf 'proxy_set_header X-ERP-Proxy-Secret \"%s\";\\n' \"$erp_secret\" > \"$erp_work/proxy-secret.conf\"",
     );
-    if (draft.role === "combined") lines.push(
-      'if [ -e "$erp_env_file" ] || [ -e "$erp_secret_file" ]; then',
-      '  [ -f "$erp_env_file" ] && [ -f "$erp_secret_file" ] || fail "Incomplete private pair; preserve existing files and restore their matching counterpart before retry."',
-      "  read_env_secret; read_conf_secret",
-      '  [ "$erp_secret" = "$erp_conf_secret" ] || fail "Private pair contains conflicting secrets; preserved both files."',
-      "else",
-      '  if [ -n "$erp_main_secret" ]; then erp_secret=$erp_main_secret; else erp_secret=$(openssl rand -hex 32) || fail "Cannot generate proxy secret."; fi',
-      '  valid_secret "$erp_secret"',
-      "fi",
-    );
-    else if (draft.role === "erp") lines.push(
-      'if [ -e "$erp_env_file" ]; then',
-      "  read_env_secret",
-      '  if [ -e "$erp_secret_file" ]; then read_conf_secret; [ "$erp_secret" = "$erp_conf_secret" ] || fail "Conflicting existing private pair."; fi',
-      "else",
-      '  [ ! -e "$erp_secret_file" ] || fail "Incomplete existing private pair; restore it before retry."',
-      '  if [ -n "$erp_main_secret" ]; then erp_secret=$erp_main_secret; else ask_secret; fi',
-      "fi",
-    );
-    else lines.push(
-      'if [ -e "$erp_secret_file" ]; then',
-      "  read_conf_secret; erp_secret=$erp_conf_secret",
-      '  if [ -e "$erp_env_file" ]; then read_env_secret; [ "$erp_secret" = "$erp_conf_secret" ] || fail "Conflicting existing private pair."; fi',
-      "else",
-      '  [ ! -e "$erp_env_file" ] || fail "Incomplete existing private pair; restore it before retry."',
-      '  if [ -n "$erp_main_secret" ]; then erp_secret=$erp_main_secret; else ask_secret; fi',
-      "fi",
-    );
-    lines.push('if [ -n "$erp_main_secret" ]; then [ "$erp_secret" = "$erp_main_secret" ] || fail "Existing .env and private files contain conflicting secrets; preserve both for review."; printf "%s\\n" "Retained the existing .env as proxy-secret configuration owner; do not add proxy.env to env_file."; fi');
-    if (needsERP) lines.push('printf "ERP_API_PROXY_SECRET=%s\\n" "$erp_secret" > "$erp_work/proxy.env"');
-    if (needsNginx) lines.push("printf 'proxy_set_header X-ERP-Proxy-Secret \"%s\";\\n' \"$erp_secret\" > \"$erp_work/proxy-secret.conf\"");
   }
   lines.push(
     'check_parent "$(dirname "$erp_ca_file")"',
     '(umask 022; mkdir -p -m 755 "$(dirname "$erp_ca_file")") || fail "Cannot create public CA parent."',
     'publish "$erp_work/ca-bundle.pem" "$erp_ca_file" 644',
   );
-  if (!composeAPI) {
+  if (needsNginx) {
     lines.push(
       'check_parent "$erp_private_dir"',
       '(umask 077; mkdir -p -m 700 "$erp_private_dir") || fail "Cannot create private directory."',
-    );
-    if (needsERP) lines.push('publish "$erp_work/proxy.env" "$erp_env_file" 600');
-    if (needsNginx) lines.push(
       'publish "$erp_work/proxy-secret.conf" "$erp_secret_file" 600',
       'publish "$erp_work/nginx.conf" "$erp_candidate" 644',
     );
@@ -350,9 +368,7 @@ export function buildErpApiInstall(
       "# Gateway will detect the real proxy peer once Nginx and ERP configuration is loaded.",
       "# Preserve any existing ERP_API_TRUSTED_PROXY_CIDRS; add the verified result before normal API testing.",
     ]),
-    composeAPI
-      ? "# Keep ERP_API_PROXY_SECRET in this existing .env; the api template uses it."
-      : "# Keep the current proxy-secret owner: existing .env, or proxy.env env_file. Do not define it twice.",
+    "# Keep ERP_API_PROXY_SECRET in the existing ERP .env as its only configuration source.",
   ].join("\n") : "";
   const compose = !needsERP ? "" : composeAPI
     ? "# Use the existing erp-production Compose api profile, CA mount and Nginx template.\n# No additional private env_file, proxy include or readiness flag is needed."
@@ -360,11 +376,8 @@ export function buildErpApiInstall(
       "# Merge with the existing ERP service; retain its current image, volumes and env_file entries.",
       "volumes:",
       "  - " + sq(caPath + ":" + caContainerPath + ":ro"),
-      "# If proxy.env is already loaded, keep its existing entry instead of adding it again.",
       "env_file:",
       "  - " + sq(mainEnv),
-      "# OMIT the following entry when the existing .env already owns ERP_API_PROXY_SECRET.",
-      "  - " + sq(envFile),
     ].join("\n");
   const checks = [
     "# Run checks using the existing deployment project; review before activating anything.",
