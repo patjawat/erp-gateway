@@ -75,6 +75,17 @@ func (s *backupService) restoredWorkHTTP(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *backupService) listRestoredWork(w http.ResponseWriter, r *http.Request, db *sql.DB) {
+	// Retain visibility/cancellation of historical quarantined updater jobs,
+	// while new ERP-only databases no longer create Hospital Go update tables.
+	union := strings.Split(restoredWorkUnion, "\n UNION ALL")[0]
+	var hasLegacyUpdater bool
+	if err := db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='update_jobs')").Scan(&hasLegacyUpdater); err != nil {
+		jsonError(w, 503, "WORK_UNAVAILABLE", "อ่านรายการงานค้างไม่ได้")
+		return
+	}
+	if hasLegacyUpdater {
+		union = restoredWorkUnion
+	}
 	limit := 25
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
@@ -97,7 +108,7 @@ func (s *backupService) listRestoredWork(w http.ResponseWriter, r *http.Request,
 		args = []any{cursor.CreatedAt, cursor.CreatedAt, cursor.Kind, cursor.Kind, cursor.ID}
 	}
 	args = append(args, limit+1)
-	rows, err := db.QueryContext(r.Context(), "SELECT id,kind,status,created_at,hospital_id,event_id,can_resume FROM ("+restoredWorkUnion+")"+where+" ORDER BY created_at DESC,kind ASC,id DESC LIMIT ?", args...)
+	rows, err := db.QueryContext(r.Context(), "SELECT id,kind,status,created_at,hospital_id,event_id,can_resume FROM ("+union+")"+where+" ORDER BY created_at DESC,kind ASC,id DESC LIMIT ?", args...)
 	if err != nil {
 		jsonError(w, 503, "WORK_UNAVAILABLE", "อ่านรายการงานค้างไม่ได้")
 		return
@@ -124,7 +135,7 @@ func (s *backupService) listRestoredWork(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	var total int64
-	if err := db.QueryRowContext(r.Context(), "SELECT count(*) FROM ("+restoredWorkUnion+")").Scan(&total); err != nil {
+	if err := db.QueryRowContext(r.Context(), "SELECT count(*) FROM ("+union+")").Scan(&total); err != nil {
 		jsonError(w, 503, "WORK_UNAVAILABLE", "นับรายการงานค้างไม่ได้")
 		return
 	}

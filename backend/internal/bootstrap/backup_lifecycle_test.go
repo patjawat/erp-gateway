@@ -68,6 +68,18 @@ func lifecycleRequest(method, path string, body any) *http.Request {
 	return r
 }
 
+func TestRestoredWorkListsNotificationsWithoutRetiredUpdaterTable(t *testing.T) {
+	s, db := lifecycleService(t)
+	if _, err := db.Exec("DROP TABLE update_jobs; INSERT INTO notify_jobs VALUES(1,'hospital','event','quarantined',0,100)"); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	s.restoredWorkHTTP(w, lifecycleRequest(http.MethodGet, "/restored-work?limit=1", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "notification:1") || strings.Contains(w.Body.String(), "updater:") {
+		t.Fatalf("notification recovery depends on retired updater: %d %s", w.Code, w.Body.String())
+	}
+}
+
 func TestRestoredWorkPaginationScopesAndExplicitResumeCancel(t *testing.T) {
 	s, db := lifecycleService(t)
 	for i := 1; i <= 6; i++ {

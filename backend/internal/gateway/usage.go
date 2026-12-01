@@ -4,23 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"regexp"
-	"strings"
 	"sync"
 	"time"
 )
 
 const usageCohort = "active_employees_v1"
 
-var usageIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,100}$`)
-
-type usageActivityInput struct {
-	EventID        string `json:"event_id"`
-	InstallationID string `json:"installation_id"`
-	Platform       string `json:"platform"`
-	AppVersion     string `json:"app_version"`
-	AppBuild       string `json:"app_build"`
-}
 type usageSnapshot struct {
 	SchemaVersion int    `json:"schema_version"`
 	HospitalCode  string `json:"hospital_code"`
@@ -44,52 +33,6 @@ func (s *Store) migrateUsage() error {
 	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS usage_snapshots(hospital_id TEXT PRIMARY KEY REFERENCES hospitals(id),payload TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'unknown',checked_at INTEGER NOT NULL DEFAULT 0,as_of INTEGER NOT NULL DEFAULT 0,period_day TEXT NOT NULL DEFAULT '',personnel INTEGER,eligible INTEGER,ever_used INTEGER,active_today INTEGER,active_7d INTEGER,active_30d INTEGER,android_30d INTEGER,ios_30d INTEGER);
 CREATE INDEX IF NOT EXISTS usage_snapshots_freshness ON usage_snapshots(period_day,checked_at,status);`)
 	return err
-}
-func (s *Server) usageActivity(w http.ResponseWriter, r *http.Request) {
-	h, token, ok := s.authorize(w, r)
-	if !ok {
-		return
-	}
-	var in usageActivityInput
-	if !decode(w, r, &in) {
-		return
-	}
-	if !usageIDPattern.MatchString(in.EventID) || !usageIDPattern.MatchString(in.InstallationID) || (in.Platform != "android" && in.Platform != "ios") || in.AppVersion == "" || len(in.AppVersion) > 64 || in.AppBuild == "" || len(in.AppBuild) > 32 || strings.ContainsAny(in.AppVersion+in.AppBuild, "\r\n\x00") {
-		fail(w, 422, "INVALID_ACTIVITY", "ข้อมูลรุ่นแอปหรือการติดตั้งไม่ถูกต้อง")
-		return
-	}
-	if !s.limit(w, r, "usage:"+h.ID+":"+tokenHash(token), 30, time.Hour) {
-		return
-	}
-	body, _ := json.Marshal(in)
-	resp, err := s.upstream(r.Context(), h, http.MethodPost, "/api/usage/activity", token, body)
-	if err != nil {
-		upstreamUnavailable(w)
-		return
-	}
-	if resp.StatusCode != 200 {
-		if resp.StatusCode == 401 {
-			resp.Body.Close()
-			expired(w)
-		} else if resp.StatusCode == 404 {
-			resp.Body.Close()
-			fail(w, 503, "USAGE_NOT_SUPPORTED", "API หน่วยงานยังไม่รองรับสถิติการใช้งาน")
-		} else {
-			s.relayProfileError(w, resp)
-		}
-		return
-	}
-	var ack struct {
-		Accepted bool `json:"accepted"`
-	}
-	if readEnvelope(resp, &ack) != nil || !ack.Accepted {
-		upstreamUnavailable(w)
-		return
-	}
-	if !s.stillActive(w, r, h) {
-		return
-	}
-	writeData(w, ack)
 }
 func bangkokDay(now time.Time) string {
 	return now.In(time.FixedZone("Asia/Bangkok", 7*60*60)).Format(time.DateOnly)

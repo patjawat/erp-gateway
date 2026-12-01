@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-  const ui = {authenticated:false,screen:"overview",epoch:0,dashboard:null,selected:new Set(),updateConfigured:false,setupCSRF:"",setupStep:0,setupValid:false,setupEnabled:true,setupLANHTTPEnabled:false,setupLocalHTTPEnabled:false,setupURLTouched:false,settingsLANHTTPEnabled:false,settingsLocalHTTPEnabled:false,settingsBase:null,settingsEditable:false,settingsDirty:false,settingsDraft:null,settingsSaving:false,recoveryBusy:false,recoveryController:null};
+  const ui = {authenticated:false,screen:"overview",epoch:0,dashboard:null,setupCSRF:"",setupStep:0,setupValid:false,setupEnabled:true,setupLANHTTPEnabled:false,setupLocalHTTPEnabled:false,setupURLTouched:false,settingsLANHTTPEnabled:false,settingsLocalHTTPEnabled:false,settingsBase:null,settingsEditable:false,settingsDirty:false,settingsDraft:null,settingsSaving:false,recoveryBusy:false,recoveryController:null};
   const pages = new Map();
   const number = value => value === null || value === undefined ? "ยังไม่มีข้อมูล" : new Intl.NumberFormat("th-TH").format(value);
   const paths = {home:"M3 10 12 3l9 7v11h-6v-7H9v7H3Z",building:"M5 21V3h14v18M9 7h1m4 0h1M9 11h1m4 0h1M9 15h1m4 0h1M10 21v-3h4v3",download:"M12 3v12m-5-5 5 5 5-5M4 15v6h16v-6",shield:"M12 3 3 6v6c0 5 9 9 9 9s9-4 9-9V6Zm-4 9 3 3 5-6",settings:"M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M9 3h6l1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1Z",arrow:"M4 12h15m-6-6 6 6-6 6",clock:"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18m0 4v5l3 2",sun:"M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",check:"m5 12 4 4L19 6",users:"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.9M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8m7 .1a4 4 0 0 1 0 7.8",activity:"M2 12h4l3-8 6 16 3-8h4"};
@@ -65,26 +65,21 @@
   const observer="IntersectionObserver" in window ? new IntersectionObserver(onVisibleMore,{rootMargin:"160px"}) : null;
   registerPage("hospitals",{screen:"hospitals",path:"hospitals",collection:"hospitals",button:"hospitals-more",label:"โหลดหน่วยงานเพิ่ม",params:()=>({q:byId("search").value.trim(),status:byId("filter").value}),render:(items,result)=>{state.hospitals=items;state.hospitalTotal=result?.total ?? 0;renderHospitals();}});
   registerPage("audit",{screen:"overview",path:"audit",collection:"events",limit:10,button:"audit-more",label:"โหลดกิจกรรมเพิ่ม",render:items=>renderAudit(items)});
-  registerPage("releases",{screen:"updates",path:"updates/releases",collection:"releases",button:"releases-more",label:"โหลดรุ่นเพิ่ม",render:renderReleases});
-  registerPage("jobs",{screen:"updates",path:"updates/jobs",collection:"jobs",button:"jobs-more",label:"โหลดงานเพิ่ม",render:renderJobs});
-  registerPage("agents",{screen:"updates",path:"updates/agents",collection:"agents",button:"agents-more",label:"โหลดเครื่องเพิ่ม",render:renderAgents});
-  registerPage("updateHospitals",{screen:"updates",path:"hospitals",collection:"hospitals",button:"update-hospitals-more",label:"โหลดหน่วยงานเพิ่ม",params:()=>({q:byId("update-search").value.trim()}),render:renderUpdateHospitals});
-  for(const key of ["hospitals","audit","jobs","agents"]){const el=byId(key+"-sentinel");if(el){el.dataset.pageKey=key;observer?.observe(el);}}
-  let searchTimer,updateSearchTimer;
+  for(const key of ["hospitals","audit"]){const el=byId(key+"-sentinel");if(el){el.dataset.pageKey=key;observer?.observe(el);}}
+  let searchTimer;
   function hospitalsChanged(immediate=false){clearTimeout(searchTimer);searchTimer=setTimeout(()=>loadPage("hospitals",true),immediate?0:300);}
   async function showScreen(screen,{refresh=false}={}) {
-    if(!["overview","hospitals","updates","certificates","settings"].includes(screen))screen="overview";
+    if(!["overview","hospitals","certificates","settings"].includes(screen))screen="overview";
     if(!ui.authenticated)return;
     const previous=ui.screen;ui.screen=screen;if(previous!==screen)notice("");
     if(previous==="settings"&&screen!=="settings"){ui.recoveryController?.abort();byId("recovery-export-form").reset();}
     document.querySelectorAll("[data-view]").forEach(el=>el.hidden=el.dataset.view!==screen);
     document.querySelectorAll(".rail-button").forEach(el=>{el.classList.toggle("active",el.dataset.nav===screen);el.setAttribute("aria-current",el.dataset.nav===screen?"page":"false");});
-    document.title=({"overview":"ภาพรวม","hospitals":"จัดการหน่วยงาน","updates":"อัปเดต API","certificates":"ใบรับรอง","settings":"ตั้งค่า"}[screen])+" · ERP Mobile Gateway";
+    document.title=({"overview":"ภาพรวม","hospitals":"จัดการหน่วยงาน","certificates":"ใบรับรอง","settings":"ตั้งค่า"}[screen])+" · ERP Mobile Gateway";
     if(screen!=="hospitals"){closeAttachments(false);setAddOpen(false);}
     const tasks=[];
     if(screen==="overview"){tasks.push(loadDashboard(),loadOverviewHospitals());if(refresh || !pages.get("audit").loaded)tasks.push(loadPage("audit",true));}
     if(screen==="hospitals" && (refresh || !pages.get("hospitals").loaded))tasks.push(loadPage("hospitals",true));
-    if(screen==="updates"){tasks.push(loadUpdateStatus());for(const key of ["releases","jobs","agents","updateHospitals"]){if(key==="updateHospitals" && byId("update-targets").hidden)continue;if(refresh || !pages.get(key).loaded)tasks.push(loadPage(key,true));}}
     if(screen==="certificates")tasks.push(loadCertificates());
     if(screen==="settings")tasks.push(loadSettings());
     await Promise.allSettled(tasks);
@@ -97,9 +92,8 @@
       document.querySelector(".app-shell").classList.toggle("is-authenticated",value);
       if(!value){
         for(const p of pages.values()){p.controller?.abort();p.generation++;p.loading=false;p.loaded=false;p.items=[];p.cursor=null;}
-        ui.selected.clear();ui.dashboard=null;byId("updater-token-value").value="";
+        ui.dashboard=null;
         ui.settingsBase=null;ui.settingsDraft=null;ui.settingsDirty=false;ui.settingsEditable=false;ui.settingsSaving=false;ui.recoveryController?.abort();ui.recoveryBusy=false;byId("settings-form").reset();byId("settings-review").hidden=true;byId("recovery-export-form").reset();for(const id of ["settings-public-url","settings-proxies","settings-reset","settings-review-submit","settings-refresh","recovery-export-submit"])byId(id).disabled=false;byId("settings-apply").disabled=true;
-        if(byId("token-dialog").open)byId("token-dialog").close();
       } else {ui.screen="overview";document.querySelectorAll("[data-view]").forEach(el=>el.hidden=el.dataset.view!=="overview");}
     },
     refresh:()=>showScreen(ui.screen,{refresh:true}),hospitalsChanged,invalidate
@@ -235,39 +229,6 @@
     finally{passphrase="";if(epoch===ui.epoch){ui.recoveryBusy=false;ui.recoveryController=null;byId("recovery-export-submit").disabled=false;byId("recovery-export-form").reset();}}
   });
   function empty(id,message){byId(id).replaceChildren(node("p","muted",message));}
-  async function loadUpdateStatus(){
-    const epoch=ui.epoch;
-    try{const data=await api("updates/status");if(epoch!==ui.epoch)return;ui.updateConfigured=Boolean(data.configured);const box=byId("updates-status");box.className="notice "+(data.configured?"":"warning");box.textContent=data.configured?"ระบบรับรุ่นที่ลงนามแล้ว · Updater ที่ลงทะเบียน "+number(data.agents_total)+" แห่ง · รอคิว "+number(data.counts?.queued ?? 0)+" งาน":"ยังไม่ได้ตั้งค่า public key สำหรับตรวจ release และ repository ที่อนุญาตบน Gateway จึงยังส่งงานอัปเดตไม่ได้";updateSelectionState();byId("release-form").querySelector("button[type=submit]").disabled=!ui.updateConfigured;}
-    catch(error){if(epoch===ui.epoch){ui.updateConfigured=false;byId("updates-status").textContent=error.message;updateSelectionState();}}
-  }
-  function renderReleases(items){const select=byId("update-release"),value=select.value;select.replaceChildren(node("option","",items.length?"เลือกรุ่น API":"ยังไม่มีรุ่นที่ลงทะเบียน"));select.firstChild.value="";for(const r of items){const o=node("option","",r.version+" · "+r.architecture);o.value=r.id;select.append(o);}if(items.some(r=>r.id===value))select.value=value;updateSelectionState();}
-  const jobLabels={queued:"รอรับงาน",running:"กำลังดำเนินการ",succeeded:"สำเร็จ",failed:"ไม่สำเร็จ",blocked:"หยุดรอตรวจสอบ",waiting:"รอเครื่องออนไลน์",leased:"Updater รับงานแล้ว",cancelled:"ยกเลิก",rolled_back:"ย้อนกลับแล้ว"};
-  function renderJobs(items){const rows=items.map(j=>{const row=node("div","job-row"),copy=node("div");copy.append(node("strong","",(j.hospital_name||j.hospital_code||"หน่วยงาน")+" · "+(j.release_id||"")),node("p","",j.message||j.stage||"รอสถานะจาก Updater"),node("small","",when(j.updated_at||j.created_at)));if(j.actual_image)copy.append(node("p","","รุ่นที่รายงาน: "+j.actual_image));row.append(copy,badge(jobLabels[j.status]||j.status,j.status==="succeeded"?"success":j.status==="failed"||j.status==="blocked"?"warning":"neutral"));return row;});byId("update-jobs").replaceChildren(...rows);if(!rows.length)empty("update-jobs","ยังไม่มีงานอัปเดต เลือกรุ่นและหน่วยงานเพื่อสร้างงานแรก");}
-  function renderAgents(items){const rows=items.map(a=>{const row=node("div","agent-row"),copy=node("div");copy.append(node("strong","",a.hospital_name||a.hospital_code),node("p","",(a.architecture||"ยังไม่ทราบสถาปัตยกรรม")+" · Updater "+(a.updater_version||"ยังไม่มีรุ่น")),node("small","","เชื่อมต่อล่าสุด "+when(a.last_seen)));if(a.actual_image)copy.append(node("p","",a.actual_image));row.append(copy,badge(a.status==="online"?"เชื่อมต่อแล้ว":a.status==="offline"?"ออฟไลน์":a.status||"ยังไม่เชื่อมต่อ",a.status==="online"?"success":"neutral"));return row;});byId("updater-agents").replaceChildren(...rows);if(!rows.length)empty("updater-agents","ยังไม่มี Updater รายงานตัว ติดตั้งและลงทะเบียน Updater ที่หน่วยงานก่อน");}
-  function renderUpdateHospitals(items){
-    const rows=items.map(h=>{const row=node("div","selection-item"),label=node("label"),checkbox=document.createElement("input");checkbox.type="checkbox";checkbox.checked=ui.selected.has(h.id);checkbox.addEventListener("change",()=>{checkbox.checked?ui.selected.add(h.id):ui.selected.delete(h.id);updateSelectionState();});const copy=node("span");copy.append(node("strong","",h.name),node("small","",h.code+" · "+(h.province||"ไม่ระบุจังหวัด")));label.append(checkbox,copy);const token=node("button","button subtle compact","สร้าง Updater token");token.type="button";token.addEventListener("click",()=>createUpdaterToken(h,token));row.append(label,token);return row;});
-    byId("update-hospitals").replaceChildren(...rows);if(!rows.length)empty("update-hospitals","ไม่พบหน่วยงานตามคำค้นหา");updateSelectionState();
-  }
-  function updateSelectionState(){const all=document.querySelector('[name="update-scope"]:checked').value==="all";byId("update-targets").hidden=all;byId("update-selected-count").textContent=all?"ระบบเลือกทุกหน่วยงานที่เข้ากับรุ่นและผ่านเงื่อนไขที่เซิร์ฟเวอร์":"เลือกแล้ว "+number(ui.selected.size)+" หน่วยงาน รวมรายการที่ซ่อนด้วยคำค้นหา";byId("update-submit").disabled=!ui.updateConfigured||!byId("update-release").value||(!all&&!ui.selected.size);}
-  document.querySelectorAll('[name="update-scope"]').forEach(el=>el.addEventListener("change",()=>{updateSelectionState();if(el.value==="selected"&&!pages.get("updateHospitals").loaded)loadPage("updateHospitals",true);}));byId("update-release").addEventListener("change",updateSelectionState);
-  byId("update-release").addEventListener("scroll",()=>{const el=byId("update-release"),p=pages.get("releases");if(el.scrollHeight-el.scrollTop-el.clientHeight<80&&!p.error)loadPage("releases");});
-  byId("update-search").addEventListener("input",()=>{clearTimeout(updateSearchTimer);updateSearchTimer=setTimeout(()=>loadPage("updateHospitals",true),300);});
-  byId("update-hospitals").addEventListener("scroll",()=>{const el=byId("update-hospitals"),p=pages.get("updateHospitals");if(el.scrollHeight-el.scrollTop-el.clientHeight<120&&!p.error)loadPage("updateHospitals");});
-  byId("updates-refresh").addEventListener("click",()=>showScreen("updates",{refresh:true}));
-  byId("update-form").addEventListener("submit",async event=>{
-    event.preventDefault();if(byId("update-submit").disabled)return;setError("update-error","");
-    const scope=document.querySelector('[name="update-scope"]:checked').value,release=pages.get("releases").items.find(r=>r.id===byId("update-release").value);
-    const dialog=byId("update-confirm-dialog");byId("update-confirm-summary").textContent="รุ่น "+(release?.version||"")+" · "+(scope==="all"?"ทุกหน่วยงานที่เข้ากันได้":number(ui.selected.size)+" หน่วยงานที่เลือก")+" · พร้อมกันไม่เกิน "+byId("update-parallel").value+" แห่ง";dialog.returnValue="cancel";
-    const confirmed=new Promise(resolve=>dialog.addEventListener("close",()=>resolve(dialog.returnValue==="confirm"),{once:true}));dialog.showModal();if(!await confirmed)return;
-    const button=byId("update-submit");button.disabled=true;
-    try{const result=await api("updates/jobs",{method:"POST",body:{release_id:byId("update-release").value,scope,hospital_ids:scope==="selected"?[...ui.selected]:[],max_parallel:Number(byId("update-parallel").value)}});notice("จัดคิวอัปเดต "+number(result.queued ?? result.total)+" หน่วยงานแล้ว ติดตามผลจากรายการงาน","success");await loadPage("jobs",true);}
-    catch(error){setError("update-error",error);}finally{updateSelectionState();}
-  });
-  byId("release-form").addEventListener("submit",async event=>{event.preventDefault();setError("release-error","");const button=event.currentTarget.querySelector("button[type=submit]");if(button.disabled)return;button.disabled=true;try{const manifest=JSON.parse(byId("release-manifest").value);if(!manifest||typeof manifest!=="object"||Array.isArray(manifest))throw new Error("Manifest ต้องเป็น JSON object");await api("updates/releases",{method:"POST",body:{...manifest,signature:byId("release-signature").value.trim()}});notice("ตรวจลายเซ็นและลงทะเบียนรุ่นแล้ว","success");event.target.reset();await loadPage("releases",true);}catch(error){setError("release-error",error);}finally{button.disabled=!ui.updateConfigured;}});
-  async function createUpdaterToken(hospital,button){
-    if(!window.confirm("สร้าง token ใหม่สำหรับ "+hospital.name+"? Token เดิมของ Updater แห่งนี้จะใช้ไม่ได้"))return;
-    button.disabled=true;try{const result=await api("hospitals/"+encodeURIComponent(hospital.id)+"/updater-token",{method:"POST",body:{}});byId("updater-token-value").value=result.token||"";byId("token-dialog").showModal();}catch(error){notice(error.message,"error");}finally{button.disabled=false;}
-  }
   async function copyText(id){const text=byId(id).value;try{await navigator.clipboard.writeText(text);notice("คัดลอกแล้ว","success");}catch(_){byId(id).focus();byId(id).select();notice("เลือกข้อความแล้ว กดคัดลอกด้วยแป้นพิมพ์");}}
   function validPublicCSR(value){return typeof value==="string"&&value.length<=64*1024&&/^-----BEGIN CERTIFICATE REQUEST-----\r?\n(?:[A-Za-z0-9+/=]+\r?\n)+-----END CERTIFICATE REQUEST-----\s*$/.test(value);}
   function completeSigningCommand(csr,days){
@@ -308,9 +269,6 @@
     setTimeout(()=>URL.revokeObjectURL(url),1000);
     notice("ส่งไฟล์ gateway-client.csr.pem ให้เบราว์เซอร์แล้ว ส่งไฟล์นี้ให้ผู้ดูแล CA ลงนามได้","success");
   }
-  byId("token-copy").addEventListener("click",()=>copyText("updater-token-value"));
-  byId("token-close").addEventListener("click",()=>byId("token-dialog").close());
-  byId("token-dialog").addEventListener("close",()=>byId("updater-token-value").value="");
   async function loadCertificates(){
     const request=++certificateRequest,epoch=ui.epoch;
     try{const data=await api("certificates");if(request!==certificateRequest||epoch!==ui.epoch)return;

@@ -17,7 +17,6 @@ const (
 	directoryBackendTTL         = time.Minute
 	directoryBackendCacheLimit  = 256
 	directoryBackendFlightLimit = 64
-	goDirectoryPath             = "/depdrop/employee-by-id"
 	erpDirectoryPath            = "/api/personnel"
 )
 
@@ -45,9 +44,6 @@ func (status backendStatus) directoryPath(h Hospital) (string, error) {
 	if status.HospitalCode != h.Code || status.APIVersion != contracts.Version || !status.ERPReachable {
 		return "", errDirectoryBackend
 	}
-	if len(status.Backend) == 0 {
-		return goDirectoryPath, nil
-	}
 	var backend string
 	if json.Unmarshal(status.Backend, &backend) != nil || backend != "erp_api_module" {
 		return "", errDirectoryBackend
@@ -73,6 +69,7 @@ func (c *directoryBackendCache) now() time.Time {
 	return time.Now()
 }
 
+// Only the ERP module marker is accepted; absent/Go identities fail closed.
 // A successful administrator connection test already authenticated this same
 // bounded status protocol. Reuse it for business routing without another probe.
 // The cache key still binds the exact destination/key/configuration generation.

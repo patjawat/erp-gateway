@@ -176,6 +176,13 @@ func TestPushDeliveryRechecksLocalAndUsesLatestUnreadCount(t *testing.T) {
 	}
 	sender := &fixturePushSender{}
 	app, err := New(Config{Store: store, AdminUsername: "fixtures", AdminPassword: "isolated fixture password", NotificationSender: sender, ApprovedUpstreams: []string{h[0].Code + "=" + h[0].APIURL}, Client: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/api/status" {
+			if r.Header.Get("Authorization") != "" {
+				t.Fatal("discovery leaked user bearer")
+			}
+			body, _ := json.Marshal(map[string]any{"data": contracts.Status{HospitalCode: h[0].Code, APIVersion: contracts.Version, ERPReachable: true, Backend: "erp_api_module"}})
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(bytes.NewReader(body))}, nil
+		}
 		if r.URL.Path != "/api/notification-outbox/1" || r.Header.Get("X-Gateway-Key") == "" || r.Header.Get("Authorization") != "Bearer local-test-token" {
 			t.Fatal("missing delivery authorization")
 		}

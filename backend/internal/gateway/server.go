@@ -149,57 +149,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/notification-devices/register", s.notificationHTTP)
 	mux.HandleFunc("POST /api/notification-devices/remove", s.notificationHTTP)
 	mux.HandleFunc("GET /api/notification-devices/capabilities", s.notificationDeviceCapabilities)
-	mux.HandleFunc("GET /api/profile", s.profile)
-	mux.HandleFunc("POST /api/usage/activity", s.usageActivity)
-	mux.HandleFunc("GET /api/profile/avatar", s.avatar)
-	mux.HandleFunc("/api/personnel", s.personnelAvatar)
-	mux.HandleFunc("/api/personnel/", s.personnelAvatar)
-	mux.HandleFunc("POST /api/profile/update", s.updateProfile)
-	mux.HandleFunc("GET /api/profile/signature", s.profileSignature)
-	mux.HandleFunc("GET /api/profile/personal", s.profilePersonal)
-	mux.HandleFunc("GET /api/profile/records", s.profileRecordHistory)
-	mux.HandleFunc("GET /api/attendance", s.attendanceHistory)
-	mux.HandleFunc("/api/attendance/team", s.attendanceTeam)
-	mux.HandleFunc("/api/attendance/team/", s.attendanceTeam)
-	mux.HandleFunc("/api/attendance/", s.attendanceLive)
-	mux.HandleFunc("GET /api/welfare", s.welfareHistory)
-	mux.HandleFunc("GET /api/housing", s.housingHistory)
-	mux.HandleFunc("GET /api/salary", s.salaryHistory)
-	mux.HandleFunc("/api/documents", s.documents)
-	mux.HandleFunc("/api/documents/", s.documents)
-	mux.HandleFunc("GET /api/leaves", s.leaveHistory)
-	mux.HandleFunc("POST /api/leaves", s.leave)
-	mux.HandleFunc("/api/leaves/", s.leave)
-	mux.HandleFunc("GET /api/repairs", s.repairHistory)
-	mux.HandleFunc("POST /api/repairs", s.createRepair)
-	mux.HandleFunc("GET /api/repairs/options", s.repairOptions)
-	mux.HandleFunc("GET /api/repairs/assets", s.repairAssets)
-	mux.HandleFunc("/api/repairs/", s.repairDetail)
-	// A single subtree dispatcher avoids conflicting literal/method/wildcard
-	// patterns (options and availability also occupy the {id} path position).
-	mux.HandleFunc("/api/meetings", s.meeting)
-	mux.HandleFunc("/api/meetings/", s.meeting)
-	mux.HandleFunc("/api/vehicles", s.vehicle)
-	mux.HandleFunc("/api/vehicles/options", s.vehicle)
-	mux.HandleFunc("/api/vehicles/", s.vehicle)
-	mux.HandleFunc("GET /depdrop/employee-by-id", s.directory)
-	for path, method := range map[string]string{
-		"/api/attendance": "GET",
-		"/api/welfare":    "GET", "/api/housing": "GET", "/api/salary": "GET",
-		"/api/profile/personal": "GET", "/api/profile/records": "GET",
-		"/api/hospitals": "GET", "/api/hospitals/{code}/status": "GET", "/api/auth/login": "POST", "/api/auth/logout": "POST", "/api/profile": "GET", "/api/profile/avatar": "GET", "/api/leaves": "GET, POST", "/depdrop/employee-by-id": "GET",
-	} {
-		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Allow", method)
-			fail(w, 405, "METHOD_NOT_ALLOWED", "ไม่รองรับ method ที่ร้องขอ")
-		})
-	}
-	for path, methods := range map[string]string{"/api/repairs": "GET, POST", "/api/repairs/options": "GET", "/api/repairs/assets": "GET"} {
-		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Allow", methods)
-			fail(w, 405, "METHOD_NOT_ALLOWED", "ไม่รองรับ method ที่ร้องขอ")
-		})
-	}
 	mux.HandleFunc("POST /admin/api/login", s.adminLogin)
 	mux.HandleFunc("GET /admin/api/session", s.adminSession)
 	mux.HandleFunc("POST /admin/api/logout", s.adminLogout)
@@ -232,13 +181,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /admin/api/certificates", s.adminCertificates)
 	mux.HandleFunc("POST /admin/api/certificates/csr", s.adminCertificateCSR)
 	mux.HandleFunc("POST /admin/api/certificates/import", s.adminCertificateImport)
-	s.registerUpdateRoutes(mux)
 	mux.HandleFunc("/admin/api/", func(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "NOT_FOUND", "ไม่พบรายการที่ร้องขอ")
 	})
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
-		// Dynamic ERP business routes are intercepted before this compatibility
-		// mux. Unknown Go/local routes still require a valid mobile session.
+		// ERP business requests are relayed before this local control mux.
 		if _, _, ok := s.authorize(w, r); ok {
 			fail(w, 404, "NOT_FOUND", "ไม่พบรายการที่ร้องขอ")
 		}
@@ -407,6 +354,11 @@ func (s *Server) validURL(value string) (*url.URL, error) {
 }
 
 func (s *Server) upstream(ctx context.Context, h Hospital, method, path, token string, body []byte) (*http.Response, error) {
+	if path != "/api/status" {
+		if _, err := s.directoryUpstreamPath(ctx, h); err != nil {
+			return nil, err
+		}
+	}
 	h, base, err := s.destinationFor(ctx, h, false)
 	if err != nil {
 		return nil, err
@@ -637,130 +589,6 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	}
 	writeData(w, map[string]bool{"logged_out": true})
 }
-func (s *Server) profile(w http.ResponseWriter, r *http.Request) {
-	s.proxyProfile(w, r, http.MethodGet, "/api/profile", nil)
-}
-func (s *Server) proxyProfile(w http.ResponseWriter, r *http.Request, method, path string, body []byte) {
-	h, token, ok := s.authorize(w, r)
-	if !ok {
-		return
-	}
-	resp, err := s.upstream(r.Context(), h, method, path, token, body)
-	if err != nil {
-		upstreamUnavailable(w)
-		return
-	}
-	if resp.StatusCode != 200 {
-		s.relayProfileError(w, resp)
-		return
-	}
-	var value contracts.Profile
-	if err = readEnvelope(resp, &value); err != nil || len(value.ID) == 0 || string(value.ID) == "null" {
-		upstreamUnavailable(w)
-		return
-	}
-	centralToken := bearerPattern.FindStringSubmatch(r.Header.Get("Authorization"))[1]
-	session, err := s.config.Store.session(r.Context(), centralToken)
-	if err != nil {
-		unavailable(w)
-		return
-	}
-	if identity(value.ID) != identity(json.RawMessage(session.userID)) || identity(value.ID) == "" {
-		_ = s.config.Store.revoke(r.Context(), centralToken)
-		expired(w)
-		return
-	}
-	if !s.stillActive(w, r, h) {
-		return
-	}
-	value.Hospital = &h.Hospital
-	if value.SignatureURL != nil && *value.SignatureURL != "" && value.Employee != nil {
-		path := "/api/profile/signature"
-		value.SignatureURL = &path
-	} else {
-		value.SignatureURL = nil
-	}
-	if value.AvatarURL != nil && *value.AvatarURL != "" {
-		path := "/api/profile/avatar"
-		value.AvatarURL = &path
-	} else {
-		value.AvatarURL = nil
-	}
-	writeData(w, value)
-}
-func (s *Server) avatar(w http.ResponseWriter, r *http.Request) {
-	h, token, ok := s.authorize(w, r)
-	if !ok {
-		return
-	}
-	resp, err := s.upstream(r.Context(), h, "GET", "/api/profile/avatar", token, nil)
-	if err != nil {
-		upstreamUnavailable(w)
-		return
-	}
-	if resp.StatusCode != 200 {
-		s.relayError(w, resp, false)
-		return
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 5*1024*1024+1))
-	if err != nil || len(data) > 5*1024*1024 {
-		upstreamUnavailable(w)
-		return
-	}
-	contentType := http.DetectContentType(data)
-	if contentType != "image/png" && contentType != "image/jpeg" && contentType != "image/gif" && contentType != "image/webp" {
-		upstreamUnavailable(w)
-		return
-	}
-	if !s.stillActive(w, r, h) {
-		return
-	}
-	w.Header().Set("Content-Type", contentType)
-	w.WriteHeader(200)
-	_, _ = w.Write(data)
-}
-func (s *Server) directory(w http.ResponseWriter, r *http.Request) {
-	h, token, ok := s.authorize(w, r)
-	if !ok {
-		return
-	}
-	query := url.Values{}
-	for _, key := range []string{"q", "exclude_emp_id", "page"} {
-		if value := r.URL.Query().Get(key); len(value) <= 255 {
-			query.Set(key, value)
-		} else {
-			fail(w, 400, "INVALID_REQUEST", "ข้อมูลค้นหาไม่ถูกต้อง")
-			return
-		}
-	}
-	path, err := s.directoryUpstreamPath(r.Context(), h)
-	if err != nil {
-		upstreamUnavailable(w)
-		return
-	}
-	resp, err := s.upstream(r.Context(), h, "GET", path+"?"+query.Encode(), token, nil)
-	if err != nil {
-		upstreamUnavailable(w)
-		return
-	}
-	if resp.StatusCode != 200 {
-		s.relayError(w, resp, false)
-		return
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1024*1024+1))
-	if err != nil || len(data) > 1024*1024 || !json.Valid(data) {
-		upstreamUnavailable(w)
-		return
-	}
-	if !s.stillActive(w, r, h) {
-		return
-	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	_, _ = w.Write(data)
-}
-
 func equal(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(tokenHash(a)), []byte(tokenHash(b))) == 1
 }

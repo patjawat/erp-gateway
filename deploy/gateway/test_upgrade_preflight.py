@@ -50,8 +50,8 @@ class UpgradePreflightTests(unittest.TestCase):
         with self.assertRaises(guard.UpgradeRejected):
             guard.check_upgrade(self.old, self.new, True)
 
-    def test_database_path_and_release_trust_cannot_change_silently(self):
-        for key in ("GATEWAY_DATABASE_PATH", "GATEWAY_CONFIG_DIR", "GATEWAY_UPDATE_SIGNING_PUBLIC_KEY", "GATEWAY_RELEASE_PUBLISH_TOKEN_SHA256"):
+    def test_database_path_and_setup_url_cannot_change_silently(self):
+        for key in ("GATEWAY_DATABASE_PATH", "GATEWAY_CONFIG_DIR", "GATEWAY_SETUP_PUBLIC_URL"):
             with self.subTest(key=key):
                 before=copy.deepcopy(self.old)
                 before["Config"]["Env"].append(key+"=synthetic-original-value")

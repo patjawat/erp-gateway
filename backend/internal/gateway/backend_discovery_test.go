@@ -30,7 +30,6 @@ type directoryFixture struct {
 	version       string
 	reachable     bool
 	statusCalls   int
-	goCalls       int
 	erpCalls      int
 	lastQuery     url.Values
 	statusEntered chan struct{}
@@ -45,9 +44,6 @@ func (f *directoryFixture) serve(t *testing.T, w http.ResponseWriter, r *http.Re
 	entered, release := f.statusEntered, f.statusRelease
 	if r.URL.Path == "/api/status" {
 		f.statusCalls++
-	} else if r.URL.Path == "/depdrop/employee-by-id" {
-		f.goCalls++
-		f.lastQuery = r.URL.Query()
 	} else if r.URL.Path == "/api/personnel" {
 		f.erpCalls++
 		f.lastQuery = r.URL.Query()
@@ -91,7 +87,7 @@ func (f *directoryFixture) serve(t *testing.T, w http.ResponseWriter, r *http.Re
 		fail(w, 401, "SESSION_EXPIRED", "fixture")
 		return
 	}
-	if r.URL.Path != "/depdrop/employee-by-id" && r.URL.Path != "/api/personnel" {
+	if r.URL.Path != "/api/personnel" {
 		t.Errorf("discovery selected unexpected path: %s", r.URL.Path)
 		http.NotFound(w, r)
 		return
@@ -124,9 +120,7 @@ func newDirectoryDiscoveryRig(t *testing.T) *directoryDiscoveryRig {
 	for _, code := range []string{"11447", "12448"} {
 		key := strings.Repeat(code, 8)
 		f := &directoryFixture{code: code, key: key, reportedCode: code, version: "1", reachable: true, statusCode: 200}
-		if code == "12448" {
-			f.markerPresent, f.marker = true, "erp_api_module"
-		}
+		f.markerPresent, f.marker = true, "erp_api_module"
 		r.fixtures[code] = f
 		h := Hospital{Hospital: contracts.Hospital{Code: code, Name: "Hospital " + code}, APIURL: "https://" + code + ".example.invalid"}
 		h, err = store.addHospital(context.Background(), h, key)
@@ -181,11 +175,11 @@ func (r *directoryDiscoveryRig) renewSession(t *testing.T, code string) {
 	r.sites[code], r.tokens[code] = h, token
 }
 
-func TestDirectoryDiscoveryMixedBackendsPreservePublicContract(t *testing.T) {
+func TestDirectoryDiscoveryERPOnlyPreservesPublicContract(t *testing.T) {
 	r := newDirectoryDiscoveryRig(t)
 	for _, code := range []string{"11447", "12448"} {
 		for i := 0; i < 2; i++ {
-			w := r.request(code, "/depdrop/employee-by-id?q=staff&page=2&exclude_emp_id=8&emp_id=999&backend=go&api_url=https://untrusted.invalid")
+			w := r.request(code, "/api/personnel?q=staff&page=2&exclude_emp_id=8&emp_id=999&backend=go&api_url=https://untrusted.invalid")
 			if w.Code != 200 || !strings.Contains(w.Body.String(), "Staff "+code) || !strings.Contains(w.Body.String(), `"total_count":25`) {
 				t.Fatal(w.Code, w.Body.String())
 			}
@@ -198,10 +192,10 @@ func TestDirectoryDiscoveryMixedBackendsPreservePublicContract(t *testing.T) {
 		if f.statusCalls != 1 {
 			t.Errorf("%s discovery count=%d", code, f.statusCalls)
 		}
-		if (code == "11447" && (f.goCalls != 2 || f.erpCalls != 0)) || (code == "12448" && (f.goCalls != 0 || f.erpCalls != 2)) {
+		if f.erpCalls != 2 {
 			t.Errorf("wrong backend: %+v", f.lastQuery)
 		}
-		wantQueries := 3
+		wantQueries := 6
 		if code == "12448" {
 			// ERP owns business query validation. Gateway passes future selectors
 			// unchanged; these values cannot choose an upstream or actor.
@@ -220,15 +214,15 @@ func TestDirectoryDiscoveryRejectsUnknownOrMalformedMarkersWithoutFallback(t *te
 			r := newDirectoryDiscoveryRig(t)
 			f := r.fixtures["12448"]
 			f.marker = marker
-			w := r.request("12448", "/depdrop/employee-by-id?page=1")
+			w := r.request("12448", "/api/personnel?page=1")
 			if w.Code != 503 || !strings.Contains(w.Body.String(), "ERP_UNAVAILABLE") {
 				t.Fatal(w.Code, w.Body.String())
 			}
-			if f.goCalls != 0 || f.erpCalls != 0 || strings.Contains(w.Body.String(), "private") {
+			if f.erpCalls != 0 || strings.Contains(w.Body.String(), "private") {
 				t.Fatal("failed discovery routed or leaked detail")
 			}
 			f.marker = "erp_api_module"
-			if got := r.request("12448", "/depdrop/employee-by-id?page=1"); got.Code != 200 {
+			if got := r.request("12448", "/api/personnel?page=1"); got.Code != 200 {
 				t.Fatal(got.Code, got.Body.String())
 			}
 		})
@@ -252,8 +246,8 @@ func TestDirectoryDiscoveryValidatesAuthenticatedStatusBeforeTrustingMarker(t *t
 			case "server_error":
 				f.statusCode = 500
 			}
-			w := r.request("12448", "/depdrop/employee-by-id")
-			if w.Code != 503 || f.goCalls != 0 || f.erpCalls != 0 || strings.Contains(w.Body.String(), "private installation") {
+			w := r.request("12448", "/api/personnel")
+			if w.Code != 503 || f.erpCalls != 0 || strings.Contains(w.Body.String(), "private installation") {
 				t.Fatal(w.Code, w.Body.String())
 			}
 			if session, err := r.store.session(context.Background(), r.tokens["12448"]); err != nil || session.revoked {
@@ -274,8 +268,8 @@ func TestDirectoryDiscoveryDoesNotFallbackOnERPDirectoryFailure(t *testing.T) {
 		}
 		return prior.RoundTrip(req)
 	})
-	w := r.request("12448", "/depdrop/employee-by-id")
-	if w.Code != 404 || r.fixtures["12448"].goCalls != 0 {
+	w := r.request("12448", "/api/personnel")
+	if w.Code != 404 {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }
@@ -289,7 +283,7 @@ func TestDirectoryDiscoveryCoalescesConcurrentRequestsAndCachesExpiry(t *testing
 	r.app.directoryBackends.clock = func() time.Time { return time.Unix(0, now.Load()) }
 	results := make(chan int, 16)
 	for i := 0; i < cap(results); i++ {
-		go func() { results <- r.request("12448", "/depdrop/employee-by-id").Code }()
+		go func() { results <- r.request("12448", "/api/personnel").Code }()
 	}
 	select {
 	case <-f.statusEntered:
@@ -309,7 +303,7 @@ func TestDirectoryDiscoveryCoalescesConcurrentRequestsAndCachesExpiry(t *testing
 	f.statusEntered, f.statusRelease = nil, nil
 	f.mu.Unlock()
 	now.Add(int64(directoryBackendTTL + time.Second))
-	if w := r.request("12448", "/depdrop/employee-by-id"); w.Code != 200 {
+	if w := r.request("12448", "/api/personnel"); w.Code != 200 {
 		t.Fatal(w.Code)
 	}
 	f.mu.Lock()
@@ -321,21 +315,21 @@ func TestDirectoryDiscoveryCoalescesConcurrentRequestsAndCachesExpiry(t *testing
 
 func TestDirectoryDiscoveryKeyRotationInvalidatesCachedBackend(t *testing.T) {
 	r := newDirectoryDiscoveryRig(t)
-	if w := r.request("11447", "/depdrop/employee-by-id"); w.Code != 200 {
+	if w := r.request("11447", "/api/personnel"); w.Code != 200 {
 		t.Fatal(w.Code)
 	}
 	f := r.fixtures["11447"]
 	f.key, f.markerPresent, f.marker = strings.Repeat("new-key", 8), true, "erp_api_module"
 	editDirectoryHospitalFixture(t, r, "11447", r.sites["11447"].APIURL, f.key)
-	w := r.request("11447", "/depdrop/employee-by-id")
-	if w.Code != 200 || f.statusCalls != 2 || f.goCalls != 1 || f.erpCalls != 1 {
-		t.Fatal(w.Code, f.statusCalls, f.goCalls, f.erpCalls)
+	w := r.request("11447", "/api/personnel")
+	if w.Code != 200 || f.statusCalls != 2 || f.erpCalls != 2 {
+		t.Fatal(w.Code, f.statusCalls, f.erpCalls)
 	}
 }
 
 func TestDirectoryDiscoveryURLChangeDoesNotReusePreviousBackend(t *testing.T) {
 	r := newDirectoryDiscoveryRig(t)
-	if w := r.request("11447", "/depdrop/employee-by-id"); w.Code != 200 {
+	if w := r.request("11447", "/api/personnel"); w.Code != 200 {
 		t.Fatal(w.Code)
 	}
 	f := r.fixtures["11447"]
@@ -350,9 +344,9 @@ func TestDirectoryDiscoveryURLChangeDoesNotReusePreviousBackend(t *testing.T) {
 		return w.Result(), nil
 	})
 	editDirectoryHospitalFixture(t, r, "11447", "https://replacement.example.invalid", "")
-	w := r.request("11447", "/depdrop/employee-by-id")
-	if w.Code != 200 || f.statusCalls != 2 || f.goCalls != 1 || f.erpCalls != 1 {
-		t.Fatal(w.Code, f.statusCalls, f.goCalls, f.erpCalls)
+	w := r.request("11447", "/api/personnel")
+	if w.Code != 200 || f.statusCalls != 2 || f.erpCalls != 2 {
+		t.Fatal(w.Code, f.statusCalls, f.erpCalls)
 	}
 }
 
@@ -386,8 +380,8 @@ func TestDirectoryDiscoveryRejectsMalformedStatusAndResponseBounds(t *testing.T)
 				_, _ = w.Write([]byte(body))
 				return w.Result(), nil
 			})
-			w := r.request("12448", "/depdrop/employee-by-id")
-			if w.Code != 503 || r.fixtures["12448"].goCalls != 0 || r.fixtures["12448"].erpCalls != 0 {
+			w := r.request("12448", "/api/personnel")
+			if w.Code != 503 || r.fixtures["12448"].erpCalls != 0 {
 				t.Fatal(w.Code, w.Body.String())
 			}
 		})
@@ -433,7 +427,7 @@ func TestDirectoryBackendCacheCancellationFailuresAndBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < directoryBackendCacheLimit+10; i++ {
-		if _, err := cache.resolve(context.Background(), fmt.Sprintf("site-%d", i), func(context.Context) (string, error) { return "/depdrop/employee-by-id", nil }); err != nil {
+		if _, err := cache.resolve(context.Background(), fmt.Sprintf("site-%d", i), func(context.Context) (string, error) { return "/api/personnel", nil }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -461,7 +455,7 @@ func TestDirectoryBackendCacheBoundsConcurrentDiscoveries(t *testing.T) {
 			_, err := cache.resolve(context.Background(), key, func(context.Context) (string, error) {
 				entered <- struct{}{}
 				<-release
-				return goDirectoryPath, nil
+				return erpDirectoryPath, nil
 			})
 			done <- err
 		}(fmt.Sprintf("flight-%d", i))

@@ -2,6 +2,7 @@
   <div>
     <h2 [id]="controlPrefix + '-heading'">คู่มือตั้งค่า ERP API</h2>
     <p class="guide-intro">กรอกข้อมูลเพื่อสร้าง config สำหรับ Nginx เดิมที่รับ HTTPS แล้วส่งต่อเข้า ERP</p>
+    <p class="guide-intro">หากใช้บริการ api-nginx ใน erp-production ให้ใช้ template ของ Compose เดิม อ่านค่าตั้งทั้ง 7 ตัวด้านล่างและคัดลอก SPKI ได้โดยไม่ต้องสร้าง config Nginx ซ้ำ</p>
   </div>
 
   <div class="form-grid guide-fields">
@@ -52,24 +53,61 @@
   <ol class="guide-steps">
     <li>
       <strong>เตรียม ERP, CA และ proxy secret</strong>
-      <p>ERP ต้องมีโมดูล API และค่าตั้งครบ วาง CA สาธารณะให้ทั้ง Nginx และ PHP อ่านได้ ส่วน proxy secret ให้แยกต่อ ERP และตรงกับ <code>ERP_API_PROXY_SECRET</code></p>
-      <details>
-        <summary>ค่าที่ต้องมีใน ERP</summary>
+      <p>ERP ต้องมีโมดูล API ใหม่แล้ว ตั้งค่าด้านล่างใน <code>.env</code> ของชุดติดตั้ง ERP ที่อยู่ข้าง <code>docker-compose.yml</code> ไม่ใช่ <code>.env</code> ของ Gateway และไม่ใช่ไฟล์ <code>.env.example</code> ในซอร์สโมดูล</p>
+      <details open>
+        <summary>ค่าใน ERP ทั้ง 7 ตัว: เอามาจากไหนและใส่อย่างไร</summary>
+        <p>หากตั้งค่าใช้งานอยู่แล้วให้ใช้ค่าเดิม ไม่ต้องสร้างกุญแจใหม่ตอน restart หรืออัปเดต สำหรับการติดตั้งใหม่ ให้สร้าง secrets แยกกัน 3 ค่า คือ Gateway key, token secret และ proxy secret โดยรันคำสั่งนี้ใน Terminal ของ Mac หรือเซิร์ฟเวอร์แยกครั้งสำหรับแต่ละค่า:</p>
+        <code class="guide-command">openssl rand -hex 32</code>
+        <p>แต่ละครั้งสุ่มข้อมูล 32 ไบต์และแสดงเป็นข้อความ hex 64 ตัวอักษร ให้คัดลอกผลลัพธ์ครบทั้ง 64 ตัวลงหลังเครื่องหมาย <code>=</code> ของค่าที่กำลังตั้ง ห้ามใช้ผลลัพธ์เดียวกันทั้งสามค่า และเก็บ secrets ไว้นอก Git</p>
         <dl class="env-values">
-          <dt>ERP_API_HOSPITAL_CODE</dt><dd>รหัสหน่วยงาน 5 หลักตรงกับทะเบียน Gateway</dd>
-          <dt>ERP_API_GATEWAY_KEY</dt><dd>กุญแจเดียวกับหน่วยงานที่บันทึกใน Gateway</dd>
-          <dt>ERP_API_TOKEN_SECRET</dt><dd>Secret ลงนาม token แยกจากกุญแจอื่น อย่างน้อย 32 ไบต์</dd>
-          <dt>ERP_API_GATEWAY_CLIENT_CA_FILE</dt><dd>พาธ CA ภายใน PHP เช่น /etc/erp-api/ca/gateway-client-ca.crt.pem</dd>
-          <dt>ERP_API_GATEWAY_CLIENT_SPKI_SHA256</dt><dd>ลายนิ้วมือกุญแจจากหน้าใบรับรอง Gateway</dd>
-          <dt>ERP_API_TRUSTED_PROXY_CIDRS</dt><dd>IP/CIDR ของ Nginx ที่ PHP เห็นจากการเชื่อมต่อจริง</dd>
-          <dt>ERP_API_PROXY_SECRET</dt><dd>Secret เดียวกับใน proxy-secret.conf ใช้แหล่งตั้งค่าเดียวที่ไม่ขัดกัน</dd>
+          <dt>ERP_API_HOSPITAL_CODE</dt>
+          <dd><p>ใช้รหัสหน่วยงานจริง 5 หลักที่ตรงกับฐาน ERP และช่องรหัสหน่วยงานในทะเบียน Gateway เช่น <code>12345</code> เป็นเพียงตัวอย่าง ให้แทนด้วยรหัสจริงและเก็บเลขศูนย์นำหน้าไว้</p></dd>
+          <dt>ERP_API_GATEWAY_KEY</dt>
+          <dd><p>กุญแจยืนยันว่า Gateway ติดต่อ ERP ของหน่วยงานนี้ หากยังไม่มีให้สร้างด้วยคำสั่งสุ่มด้านบน แล้วใส่ค่าเดียวกันทั้งหลัง <code>ERP_API_GATEWAY_KEY=</code> ใน ERP และช่องกุญแจของหน่วยงานใน Gateway กุญแจนี้ไม่ใช่รหัสผ่านผู้ใช้</p><p>หากมีค่าเดิมแล้วให้ใช้ต่อ ช่องแก้ไขใน Gateway ไม่แสดงกุญแจที่บันทึกไว้ หากเปลี่ยนต้องเปลี่ยนทั้งสองฝั่ง แล้วทดสอบและอนุมัติใหม่</p></dd>
+          <dt>ERP_API_TOKEN_SECRET</dt>
+          <dd><p>กุญแจที่ ERP ใช้ลงนามและตรวจ token ของผู้ใช้ API ผู้ดูแลสร้างเอง ไม่ต้องขอจาก Gateway รัน <code>openssl rand -hex 32</code> อีกครั้งเพื่อให้ได้ค่าคนละชุดกับกุญแจอื่น แล้ววางผลลัพธ์ครบ 64 ตัวหลัง <code>ERP_API_TOKEN_SECRET=</code> ใน ERP</p><p>ค่านี้เก็บเฉพาะ ERP ไม่ต้องกรอกใน Gateway ต้องมีอย่างน้อย 32 ไบต์ เก็บค่าเดิมข้ามการ restart/อัปเดต การเปลี่ยนค่านี้ทำให้ token เดิมตรวจไม่ผ่านและผู้ใช้ Mobile ต้องเข้าสู่ระบบใหม่</p></dd>
+          <dt>ERP_API_GATEWAY_CLIENT_CA_FILE</dt>
+          <dd><p>พาธไฟล์ CA สาธารณะที่ใช้ตรวจใบ client ของ Gateway ขอไฟล์ <code>gateway-client-ca.crt.pem</code> จากผู้ดูแลที่ลงนามใบรับรอง Gateway หากใช้คู่มือ CA เดิม ไฟล์อยู่ใต้ <code>~/.hospital-erp-pki/central-gateway-client-ca/</code> บน Mac ผู้ลงนาม ใช้ CA เดิมร่วมกันได้เมื่อเป็นผู้ออกใบ client ชุดเดียวกัน</p><p>วางไฟล์ให้ทั้ง Nginx และ ERP อ่านได้ โดยค่านี้ต้องเป็นพาธที่ PHP เห็นภายใน ERP container เช่น <code>/etc/erp-api/ca/gateway-client-ca.crt.pem</code> สำหรับ mount ของ <code>erp-production</code> ส่วนช่องพาธ CA ด้านบนเป็นพาธที่ Nginx เห็น การพิมพ์พาธอย่างเดียวไม่ได้ mount ไฟล์ให้</p><p>ใช้เฉพาะ public CA ของใบ client ไม่ใช่ใบ HTTPS ของเว็บไซต์ และไม่ต้องนำ private key ของ Gateway หรือ CA มาวางที่ ERP</p></dd>
+          <dt>ERP_API_GATEWAY_CLIENT_SPKI_SHA256</dt>
+          <dd>
+            <p>ลายนิ้วมือ SHA-256 ของ public key ในใบรับรอง Gateway ที่เปิดใช้อยู่ ระบบดึงจาก API ใบรับรองเดิมให้ด้านล่าง กดคัดลอกแล้ววางหลัง <code>ERP_API_GATEWAY_CLIENT_SPKI_SHA256=</code> ใน ERP ได้เลย</p>
+            <label [for]="controlPrefix + '-spki'">ลายนิ้วมือกุญแจ Gateway ที่เปิดใช้อยู่</label>
+            <div class="fingerprint-copy">
+              <textarea #spki [id]="controlPrefix + '-spki'" readonly rows="3" spellcheck="false" aria-label="ลายนิ้วมือกุญแจ Gateway สำหรับ ERP" [value]="gatewayFingerprint()" placeholder="ลายนิ้วมือจะแสดงเมื่อโหลดใบรับรองสำเร็จ"></textarea>
+              <button class="button" type="button" [disabled]="fingerprintLoading() || !gatewayFingerprint() || !!fingerprintError()" (click)="copy('spki', spki)">คัดลอก SPKI</button>
+              <button class="button" type="button" [disabled]="fingerprintLoading()" (click)="loadGatewayFingerprint()">โหลดลายนิ้วมือใหม่</button>
+            </div>
+            @if (fingerprintLoading()) {
+            <p role="status">กำลังโหลดลายนิ้วมือจากใบรับรอง Gateway…</p>
+            }
+            @if (fingerprintError()) {
+            <p class="field-error" role="alert">โหลดลายนิ้วมือไม่สำเร็จ: {{ fingerprintError() }}</p>
+            }
+            @if (fingerprintNotice()) {
+            <p role="status">{{ fingerprintNotice() }}</p>
+            }
+            <p class="copy-status" role="status" aria-live="polite">{{ fingerprintFeedback() }}</p>
+            <p>คัดลอกเฉพาะ hex 64 ตัว ไม่เติม <code>SHA256=</code> และไม่ใช้ fingerprint ของ certificate ทั้งใบ ค่านี้ตรงกับ “ลายนิ้วมือกุญแจ” ใต้ “ใบรับรอง Gateway” ที่ <a href="/admin/certificates">หน้าใบรับรอง</a> ไม่ใช่ของ CSR ที่รอลงนาม หากเปลี่ยนกุญแจ Gateway ให้โหลดค่าใหม่และปรับ ERP ทุกหน่วยงานที่ใช้กุญแจนั้น</p>
+          </dd>
+          <dt>ERP_API_TRUSTED_PROXY_CIDRS</dt>
+          <dd><p>ระบุ IP ของ Nginx ที่ PHP เห็นจากการเชื่อมต่อจริง เพื่อให้ ERP ยอมรับ headers ผลตรวจ mTLS จาก proxy ที่เชื่อถือ โดยตรวจร่วมกับ proxy secret ค่านี้ยังจำเป็น และคนละหน้าที่กับช่อง CIDR ปลายทางที่นำออกจาก Gateway แล้ว ตั้งใน ERP เท่านั้น ไม่ต้องกรอกซ้ำใน Gateway</p><p>ตรวจจาก access log ฝั่ง ERP หรือค่า <code>REMOTE_ADDR</code> ของคำขอที่ส่งผ่าน Nginx จริง ไม่ใช้ <code>X-Forwarded-For</code> หากพบ peer เป็น <code>172.18.0.1</code> จึงใส่ <code>172.18.0.1/32</code> นี่เป็นตัวอย่าง ไม่ใช่ค่าที่ใช้ได้ทุกเครื่อง แม้ Nginx อยู่บน host เดียวกัน Docker NAT ก็อาจทำให้ ERP เห็น bridge IP แทน <code>127.0.0.1</code></p><p>ใช้ IP ที่คงที่พร้อม <code>/32</code> สำหรับ IPv4 หรือ <code>/128</code> สำหรับ IPv6 หรือ subnet เฉพาะ Docker network ที่ควบคุมและเชื่อถือทุก workload ไม่ใช้ IP ของ Mobile/Gateway กลางหรือ <code>0.0.0.0/0</code> หากเปลี่ยน network/proxy ต้องตรวจค่านี้ใหม่</p></dd>
+          <dt>ERP_API_PROXY_SECRET</dt>
+          <dd>
+            <p>กุญแจแยกสำหรับ Nginx → ERP ป้องกันการปลอม headers ผลตรวจใบรับรอง สร้างคนละค่ากับ Gateway key และ token secret และแยกต่อ ERP แต่ละชุด โดยใช้เพียงวิธีที่ตรงกับ deployment:</p>
+            <p><strong>ใช้ Nginx ที่จัดให้ใน erp-production:</strong> ใส่ค่าที่สุ่มได้หลัง <code>ERP_API_PROXY_SECRET=</code> ใน <code>.env</code> เดิม Nginx template รับค่าเดียวกันให้อัตโนมัติ ไม่ต้องสร้าง <code>proxy-secret.conf</code> เพิ่มหรือคัดลอก config ด้านบนไปแทน template</p>
+            <p><strong>ใช้ host Nginx เดิม:</strong> ให้ค่าใน ERP ตรงกับ header <code>X-ERP-Proxy-Secret</code> ในไฟล์ <code>proxy-secret.conf</code> ที่ Nginx include ตามพาธด้านบน หากยังไม่มี ใช้ตัวช่วยจากซอร์ส ERP สร้างคู่ไฟล์ให้ได้ ตัวช่วยสร้าง proxy secret แทนการสุ่มด้วยมือ ไม่ต้องสุ่มค่านี้ซ้ำ</p>
+            <p>รันจากโฟลเดอร์ workspace <code>erp-platform</code> ตัวอย่างด้านล่างต้องเปลี่ยนพาธปลายทางเป็นโฟลเดอร์ใหม่ของ ERP ชุดคุณ ตัวช่วยไม่เขียนทับโฟลเดอร์ที่มีอยู่:</p>
+            <code class="guide-command">php erp/modules/api/deploy/nginx/create-proxy-secret.php /home/cpherp/web-server/source/demo/private</code>
+            <p>ตัวช่วยไม่แสดง secret บนหน้าจอ ให้เปิดไฟล์ <code>proxy.env</code> ที่สร้างในโฟลเดอร์นั้นเฉพาะในเครื่อง แล้วนำค่าหลัง <code>ERP_API_PROXY_SECRET=</code> ไปใส่ <code>.env</code> ของ ERP ส่วน <code>proxy-secret.conf</code> ให้ Nginx include โดยตั้งพาธด้านบนให้ตรงไฟล์จริง หาก deployment โหลด <code>proxy.env</code> อยู่แล้ว ให้ใช้แหล่งเดิม ไม่ตั้งค่าซ้ำขัดกัน</p>
+          </dd>
         </dl>
-        <p class="help">ไฟล์ proxy-secret.conf มีคำสั่ง proxy_set_header X-ERP-Proxy-Secret พร้อมค่า secret ที่สร้างไว้ เมื่อแก้ environment ของ Docker ต้อง recreate ERP เพื่อโหลดค่าใหม่</p>
+        <p>เมื่อแก้ environment หรือ mount ของ Docker ให้ใช้ <code>docker compose up -d</code> ตามชุดติดตั้งเดิมเพื่อ recreate ERP และโหลดค่าใหม่ การ <code>restart</code> อย่างเดียวไม่โหลด environment ใหม่ สำหรับ <code>erp-production</code> ที่ใช้ Nginx ที่จัดให้ ใช้ <code>docker compose --profile api up -d</code> ซึ่งเป็น profile เดิม ไม่ต้องเพิ่ม flag ยืนยันความพร้อม</p>
       </details>
     </li>
     <li>
       <strong>ตรวจ Nginx ก่อนนำไปใช้</strong>
-      <p>ใบ HTTPS ต้องครอบคลุมโดเมนนี้ ตรวจด้วย <code>nginx -t</code> ก่อน reload และให้ Gateway ทำ mTLS ถึง Nginx นี้ได้จริง ทุก location ต้องสืบทอดชุด proxy headers ครบ</p>
+      <p>หากใช้ host Nginx เดิม ให้นำ config ด้านบนไปปรับ block เดิมของโดเมน ตรวจพาธ certificate, CA และ proxy secret ให้ตรงไฟล์จริง ใบ HTTPS ต้องครอบคลุมโดเมนนี้ ตรวจด้วย <code>nginx -t</code> ก่อน reload และให้ Gateway ทำ mTLS ถึง Nginx นี้ได้จริง ทุก location ต้องสืบทอดชุด proxy headers ครบ หากใช้ Nginx ใน container ให้ตรวจจากภายใน container นั้น</p>
+      <p>หากใช้ <code>erp-production --profile api</code> ให้ใช้ template และขั้นตอนของ Compose เดิม ไม่ต้องติดตั้ง Nginx ซ้ำ Quick Tunnel ที่จบ HTTPS แล้วส่ง HTTP เข้า ERP ไม่ส่ง mTLS เดิมของ Gateway ถึงปลายทาง จึงใช้แทนการเชื่อมต่อนี้ทันทีไม่ได้</p>
     </li>
     <li>
       <strong>ตั้ง URL ที่หน้าหน่วยงาน แล้วทดสอบและอนุมัติ</strong>
@@ -79,6 +117,7 @@
         <button class="button" type="button" [disabled]="!generated().apiUrl" (click)="copy('url', apiUrl)">คัดลอก URL สำหรับ Gateway</button>
         <a class="button" href="/admin/hospitals">ไปหน้าหน่วยงาน</a>
       </div>
+      <p class="help">URL ที่คัดลอกด้านบนใช้กับ host Nginx HTTPS พอร์ต 443 หากใช้ erp-production profile api ให้กรอกพอร์ต HTTPS ที่เปิดจริง เช่น <code>https://demo.hospital-erp.org:11448</code> สำหรับค่าเริ่มต้นของ Compose ไม่ใช่พอร์ต ERP ภายใน 11447</p>
       <p class="help">เมื่อเปลี่ยน URL หรือ Gateway key ระบบจะล้างผลทดสอบและการอนุมัติเดิม ให้ทดสอบและอนุมัติข้อมูลใหม่ก่อนใช้งาน</p>
     </li>
   </ol>

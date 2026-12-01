@@ -52,7 +52,7 @@ def verify_stream(stream, image, config_digest, platform, entrypoint):
         raise ImageRejected("invalid expected config digest")
     if platform not in ("linux/amd64", "linux/arm64"):
         raise ImageRejected("unsupported expected platform")
-    if entrypoint not in ("/usr/local/bin/gateway", "/usr/local/bin/hospital-api"):
+    if entrypoint != "/usr/local/bin/gateway":
         raise ImageRejected("unsupported expected entrypoint")
     if not image or image.startswith("-") or len(image) > 255 or any(c in image for c in "\r\n\x00"):
         raise ImageRejected("invalid exact local image tag")

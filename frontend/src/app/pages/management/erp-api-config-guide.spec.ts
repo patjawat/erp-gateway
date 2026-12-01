@@ -1,13 +1,43 @@
 import "@angular/compiler";
-import { ɵresolveComponentResources as resolveComponentResources } from "@angular/core";
+import { signal, ɵresolveComponentResources as resolveComponentResources } from "@angular/core";
 import { TestBed } from "@angular/core/testing";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ErpApiConfigGuideComponent } from "./erp-api-config-guide.component";
+import { GatewayApi } from "../../core/api.service";
+import { CertificatesResponse } from "./management.models";
 
 const guideHTML = readFileSync(resolve(process.cwd(), "src/app/pages/management/erp-api-config-guide.component.html"), "utf8");
 const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+
+function certificates(fingerprint: string | null = "a".repeat(64), status = "valid"): CertificatesResponse {
+  return {
+    gateway: fingerprint === null ? null : {
+      subject: "CN=Gateway", serial: "1", not_before: 1, not_after: 2,
+      days_remaining: 1, status, fingerprint,
+    },
+    issuer: { status: "configured", message: "" },
+    capabilities: { csr: true, import: true, renew: false },
+    pending_request: { csr_pem: "pending CSR", fingerprint: "b".repeat(64), created_at: 1 },
+  };
+}
+
+function mockApi(response = certificates()) {
+  return { get: vi.fn().mockResolvedValue(response), authenticated: signal(true) };
+}
+
+function createGuide(api = mockApi()) {
+  TestBed.configureTestingModule({ providers: [{ provide: GatewayApi, useValue: api }] });
+  return TestBed.runInInjectionContext(() => new ErpApiConfigGuideComponent());
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -16,15 +46,19 @@ afterEach(() => {
   else Reflect.deleteProperty(navigator, "clipboard");
 });
 
-async function renderGuide() {
+async function renderGuide(api = mockApi()) {
   await resolveComponentResources(async (url) => {
     if (!url.endsWith("erp-api-config-guide.component.html")) throw new Error("Unexpected resource: " + url);
     return guideHTML;
   });
-  await TestBed.configureTestingModule({ imports: [ErpApiConfigGuideComponent] }).compileComponents();
+  await TestBed.configureTestingModule({
+    imports: [ErpApiConfigGuideComponent],
+    providers: [{ provide: GatewayApi, useValue: api }],
+  }).compileComponents();
   const fixture = TestBed.createComponent(ErpApiConfigGuideComponent);
   fixture.detectChanges();
   await fixture.whenStable();
+  fixture.detectChanges();
   return fixture;
 }
 
@@ -72,7 +106,7 @@ describe("ERP API configuration guide", () => {
     expect(domain.getAttribute("aria-describedby")).toContain(error.id);
     expect(error.textContent).toContain("กรอกโดเมน");
     expect(element.querySelector<HTMLTextAreaElement>('[aria-label="Config Nginx สำหรับ ERP API"]')?.value).toBe("");
-    const copies = [...element.querySelectorAll<HTMLButtonElement>("button")].filter((button) => button.textContent?.includes("คัดลอก"));
+    const copies = [...element.querySelectorAll<HTMLButtonElement>("button")].filter((button) => /คัดลอก (config Nginx|URL)/.test(button.textContent || ""));
     expect(copies.map((button) => button.disabled)).toEqual([true, true]);
     const writeText = vi.fn();
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
@@ -81,7 +115,7 @@ describe("ERP API configuration guide", () => {
   });
 
   it("copies fresh validated values even before the readonly textarea renders again", async () => {
-    const component = new ErpApiConfigGuideComponent();
+    const component = createGuide();
     const output = document.createElement("textarea");
     output.value = component.generated().config;
     component.setField("domain", "next.example.org");
@@ -97,7 +131,7 @@ describe("ERP API configuration guide", () => {
   });
 
   it("selects all generated text for manual copy when Clipboard API is unavailable on HTTP", async () => {
-    const component = new ErpApiConfigGuideComponent();
+    const component = createGuide();
     const output = document.createElement("textarea");
     document.body.append(output);
     Reflect.deleteProperty(navigator, "clipboard");
@@ -126,7 +160,7 @@ describe("ERP API configuration guide", () => {
   });
 
   it("keeps a shared CA override until the operator explicitly resets paths", () => {
-    const component = new ErpApiConfigGuideComponent();
+    const component = createGuide();
     component.setField("caPath", "/srv/shared/gateway-client-ca.crt.pem");
     component.setField("domain", "next.example.org");
     expect(component.generated().values.caPath).toBe("/srv/shared/gateway-client-ca.crt.pem");
@@ -147,5 +181,154 @@ describe("ERP API configuration guide", () => {
     fixture.componentInstance.resetPaths();
     fixture.detectChanges();
     expect(section.querySelector("summary")?.textContent).not.toContain("ตรวจค่าที่ระบุในส่วนนี้");
+  });
+
+  it("loads and copies the active certificate SPKI rather than a pending CSR fingerprint", async () => {
+    const active = "A1".repeat(32);
+    const api = mockApi(certificates(active));
+    const fixture = await renderGuide(api);
+    const element: HTMLElement = fixture.nativeElement;
+    const output = element.querySelector<HTMLTextAreaElement>('[aria-label="ลายนิ้วมือกุญแจ Gateway สำหรับ ERP"]')!;
+    expect(api.get).toHaveBeenCalledExactlyOnceWith("certificates");
+    expect(output.readOnly).toBe(true);
+    expect(output.value).toBe(active.toLowerCase());
+    expect(output.value).not.toBe("b".repeat(64));
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const copy = [...element.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes("คัดลอก SPKI"))!;
+    expect(copy.disabled).toBe(false);
+    copy.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(active.toLowerCase());
+    expect(fixture.componentInstance.fingerprintFeedback()).toContain("คัดลอก");
+  });
+
+  it.each([null, "not-a-public-key-fingerprint", 42])("does not offer a pending CSR when the active certificate SPKI is %s", async (fingerprint) => {
+    const fixture = await renderGuide(mockApi(certificates(fingerprint as string | null)));
+    const element: HTMLElement = fixture.nativeElement;
+    expect(fixture.componentInstance.gatewayFingerprint()).toBe("");
+    expect(fixture.componentInstance.fingerprintError()).not.toBe("");
+    const copy = [...element.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes("คัดลอก SPKI"))!;
+    expect(copy.disabled).toBe(true);
+    const writeText = vi.fn();
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    await fixture.componentInstance.copy("spki", document.createElement("textarea"));
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it("clears the previous SPKI while refreshing, shows failures, and retries from the rendered action", async () => {
+    const refresh = deferred<CertificatesResponse>();
+    const api = mockApi();
+    const fixture = await renderGuide(api);
+    const element: HTMLElement = fixture.nativeElement;
+    api.get.mockReturnValueOnce(refresh.promise).mockResolvedValueOnce(certificates("c".repeat(64)));
+    const reload = [...element.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes("โหลดลายนิ้วมือใหม่"))!;
+    const copy = [...element.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes("คัดลอก SPKI"))!;
+    reload.click();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.gatewayFingerprint()).toBe("");
+    expect(copy.disabled).toBe(true);
+    expect(reload.disabled).toBe(true);
+    refresh.reject(new Error("เชื่อมต่อใบรับรองไม่ได้"));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.fingerprintError()).toContain("เชื่อมต่อใบรับรองไม่ได้");
+    expect(copy.disabled).toBe(true);
+    expect(reload.disabled).toBe(false);
+    reload.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.gatewayFingerprint()).toBe("c".repeat(64));
+    expect(fixture.componentInstance.fingerprintError()).toBe("");
+    expect(copy.disabled).toBe(false);
+    expect(api.get).toHaveBeenCalledTimes(3);
+  });
+
+  it("allows one certificate request at a time and ignores completion after destruction", async () => {
+    const request = deferred<CertificatesResponse>();
+    const api = mockApi();
+    api.get.mockReturnValue(request.promise);
+    const component = createGuide(api);
+    const first = component.loadGatewayFingerprint();
+    const second = component.loadGatewayFingerprint();
+    expect(api.get).toHaveBeenCalledExactlyOnceWith("certificates");
+    expect(component.fingerprintLoading()).toBe(true);
+    component.ngOnDestroy();
+    request.resolve(certificates());
+    await Promise.all([first, second]);
+    expect(component.gatewayFingerprint()).toBe("");
+    expect(component.fingerprintError()).toBe("");
+  });
+
+  it("does not repopulate the fingerprint after authentication expires during a request", async () => {
+    const request = deferred<CertificatesResponse>();
+    const api = mockApi();
+    api.get.mockReturnValue(request.promise);
+    const component = createGuide(api);
+    const load = component.loadGatewayFingerprint();
+    api.authenticated.set(false);
+    request.resolve(certificates());
+    await load;
+    expect(component.gatewayFingerprint()).toBe("");
+  });
+
+  it("copies the latest SPKI and selects it for manual copy when clipboard access is rejected", async () => {
+    const api = mockApi();
+    const component = createGuide(api);
+    await component.loadGatewayFingerprint();
+    const output = document.createElement("textarea");
+    output.value = component.gatewayFingerprint();
+    document.body.append(output);
+    api.get.mockResolvedValueOnce(certificates("d".repeat(64)));
+    await component.loadGatewayFingerprint();
+    const writeText = vi.fn().mockRejectedValue(new Error("Clipboard permission denied"));
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      await component.copy("spki", output);
+      expect(writeText).toHaveBeenCalledExactlyOnceWith("d".repeat(64));
+      expect(output.value).toBe("d".repeat(64));
+      expect(document.activeElement).toBe(output);
+      expect(output.selectionStart).toBe(0);
+      expect(output.selectionEnd).toBe(64);
+      expect(component.fingerprintFeedback()).toContain("⌘C");
+    } finally {
+      output.remove();
+    }
+  });
+
+  it("warns about an expired active certificate while keeping its actual SPKI available", async () => {
+    const fixture = await renderGuide(mockApi(certificates("e".repeat(64), "expired")));
+    expect(fixture.componentInstance.gatewayFingerprint()).toBe("e".repeat(64));
+    expect(fixture.componentInstance.fingerprintNotice()).not.toBe("");
+  });
+
+  it.each(["resolve", "reject"] as const)("ignores a clipboard %s for an older SPKI after the certificate is refreshed", async (outcome) => {
+    const api = mockApi();
+    const component = createGuide(api);
+    await component.loadGatewayFingerprint();
+    const clipboard = deferred<void>();
+    const writeText = vi.fn().mockReturnValue(clipboard.promise);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const output = document.createElement("textarea");
+    document.body.append(output);
+    const focus = vi.spyOn(output, "focus");
+    const select = vi.spyOn(output, "select");
+    try {
+      const copying = component.copy("spki", output);
+      expect(writeText).toHaveBeenCalledExactlyOnceWith("a".repeat(64));
+      api.get.mockResolvedValueOnce(certificates("f".repeat(64)));
+      await component.loadGatewayFingerprint();
+      expect(component.gatewayFingerprint()).toBe("f".repeat(64));
+      if (outcome === "resolve") clipboard.resolve(undefined);
+      else clipboard.reject(new Error("Clipboard permission denied"));
+      await copying;
+      expect(component.fingerprintFeedback()).toBe("");
+      expect(focus).not.toHaveBeenCalled();
+      expect(select).not.toHaveBeenCalled();
+      expect(document.activeElement).not.toBe(output);
+    } finally {
+      output.remove();
+    }
   });
 });

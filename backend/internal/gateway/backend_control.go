@@ -7,7 +7,7 @@ import (
 )
 
 // backendControl exposes only authenticated connection identity. Business
-// capability schemas continue to belong to the selected ERP/Go upstream.
+// capability schemas continue to belong to the ERP API module.
 func (s *Server) backendControl(w http.ResponseWriter, r *http.Request) {
 	h, token, ok := s.authorize(w, r)
 	if !ok {
@@ -25,10 +25,7 @@ func (s *Server) backendControl(w http.ResponseWriter, r *http.Request) {
 		upstreamUnavailable(w)
 		return
 	}
-	backend := "go"
-	if path == erpDirectoryPath {
-		backend = "erp_api_module"
-	} else if path != goDirectoryPath {
+	if path != erpDirectoryPath {
 		upstreamUnavailable(w)
 		return
 	}
@@ -40,5 +37,5 @@ func (s *Server) backendControl(w http.ResponseWriter, r *http.Request) {
 		upstreamUnavailable(w)
 		return
 	}
-	writeData(w, map[string]string{"backend": backend, "hospital_id": h.ID, "hospital_code": h.Code})
+	writeData(w, map[string]string{"backend": "erp_api_module", "hospital_id": h.ID, "hospital_code": h.Code})
 }

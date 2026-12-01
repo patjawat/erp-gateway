@@ -2,9 +2,12 @@ package gateway
 
 import (
 	"bytes"
+	"compress/gzip"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"path"
 	"strings"
@@ -15,23 +18,21 @@ import (
 // policies. Responses are streamed with a fixed-size buffer, not accumulated.
 const businessRequestLimit int64 = 32 * 1024 * 1024
 
-// relayBusiness intercepts only authenticated ERP-module installations. The old
-// DTO handlers remain compatibility code for Go installations; they must not be
-// extended for new ERP business fields or endpoints.
+// relayBusiness forwards only authenticated ERP-module business traffic.
+// No Hospital Go implementation or business DTO fallback remains.
 func (s *Server) relayBusiness(w http.ResponseWriter, r *http.Request) bool {
 	if r.Method == http.MethodConnect || r.Method == http.MethodTrace {
 		fail(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "ไม่รองรับ method ที่ร้องขอ")
 		return true
 	}
-	alias := r.URL.Path == "/depdrop/employee-by-id"
-	if !alias && !strings.HasPrefix(r.URL.Path, "/api/") {
+	if !strings.HasPrefix(r.URL.Path, "/api/") {
 		return false
 	}
 	if !safeBusinessPath(r) {
 		fail(w, 400, "INVALID_REQUEST", "เส้นทางคำขอไม่ถูกต้อง")
 		return true
 	}
-	if !alias {
+	{
 		first := strings.ToLower(strings.SplitN(strings.TrimPrefix(r.URL.Path, "/api/"), "/", 2)[0])
 		switch first {
 		case "auth", "hospitals", "notification-devices":
@@ -42,8 +43,7 @@ func (s *Server) relayBusiness(w http.ResponseWriter, r *http.Request) bool {
 			return true
 		}
 	}
-	// Preserve existing Go method/route rejection before authentication. No
-	// business request is sent by a compatibility handler without authorize().
+	// Business calls always require an authenticated Gateway session.
 	match := bearerPattern.FindStringSubmatch(r.Header.Get("Authorization"))
 	if match == nil {
 		return false
@@ -76,8 +76,9 @@ func (s *Server) relayBusiness(w http.ResponseWriter, r *http.Request) bool {
 		upstreamUnavailable(w)
 		return true
 	}
-	if backend == goDirectoryPath {
-		return false
+	if backend != erpDirectoryPath {
+		upstreamUnavailable(w)
+		return true
 	}
 	h, token, ok := s.authorize(w, r)
 	if !ok {
@@ -91,9 +92,6 @@ func (s *Server) relayBusiness(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	upstreamPath := r.URL.Path
-	if alias {
-		upstreamPath = erpDirectoryPath
-	}
 	s.serveBusinessRelay(w, r, h, token, upstreamPath)
 	return true
 }
@@ -120,7 +118,7 @@ func (s *Server) businessRateLimit(w http.ResponseWriter, r *http.Request, h Hos
 		return s.limit(w, r, "attendance-review:"+h.ID+":"+token, 60, time.Minute)
 	case strings.HasPrefix(p, "/api/attendance/") && !strings.HasPrefix(p, "/api/attendance/team"):
 		return s.limit(w, r, "attendance:"+h.ID+":"+token, 60, time.Minute)
-	case isLeaveApprovalPath(p):
+	case p == "/api/leaves/approvals" || strings.HasPrefix(p, "/api/leaves/approvals/"):
 		return s.limit(w, r, "leave-review:"+h.ID+":"+tokenHash(token), 90, time.Minute)
 	default:
 		return true
@@ -177,6 +175,20 @@ func (s *Server) serveBusinessRelay(w http.ResponseWriter, r *http.Request, h Ho
 		return
 	}
 	defer resp.Body.Close()
+	responseBody := io.Reader(resp.Body)
+	var profileID json.RawMessage
+	profileResponse := resp.StatusCode >= 200 && resp.StatusCode < 300 && ((r.Method == http.MethodGet && upstreamPath == "/api/profile") || (r.Method == http.MethodPost && upstreamPath == "/api/profile/update"))
+	if profileResponse {
+		// Identity is a Gateway session boundary, not a business profile schema.
+		// Validate only that envelope field and retain the exact raw bytes/headers.
+		raw, id, err := profileResponseIdentity(resp)
+		if err != nil {
+			upstreamUnavailable(w)
+			return
+		}
+		profileID = id
+		responseBody = bytes.NewReader(raw)
+	}
 	// Check revocation/configuration changes before releasing the first byte.
 	current, currentToken, ok := s.authorize(w, r)
 	if !ok {
@@ -185,6 +197,21 @@ func (s *Server) serveBusinessRelay(w http.ResponseWriter, r *http.Request, h Ho
 	if current.ID != h.ID || current.APIURL != h.APIURL || !bytes.Equal(current.key, h.key) || currentToken != token {
 		expired(w)
 		return
+	}
+	if profileResponse {
+		centralToken := bearerPattern.FindStringSubmatch(r.Header.Get("Authorization"))[1]
+		session, err := s.config.Store.session(r.Context(), centralToken)
+		if err != nil {
+			unavailable(w)
+			return
+		}
+		if identity(profileID) == "" || identity(profileID) != identity(json.RawMessage(session.userID)) {
+			// A profile mutation may already have committed. Never retry it here;
+			// the caller retains its unchanged request ID for explicit recovery.
+			_ = s.config.Store.revoke(r.Context(), centralToken)
+			expired(w)
+			return
+		}
 	}
 	if !s.stillActive(w, r, h) {
 		return
@@ -196,11 +223,48 @@ func (s *Server) serveBusinessRelay(w http.ResponseWriter, r *http.Request, h Ho
 	if r.Method == http.MethodHead || resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotModified {
 		return
 	}
-	if _, err := io.CopyBuffer(w, resp.Body, make([]byte, 32*1024)); err != nil {
+	if _, err := io.CopyBuffer(w, responseBody, make([]byte, 32*1024)); err != nil {
 		// Headers may already be sent. Abort the stream instead of turning an
 		// incomplete success into valid-looking JSON or appending an error body.
 		panic(http.ErrAbortHandler)
 	}
+}
+
+func profileResponseIdentity(resp *http.Response) ([]byte, json.RawMessage, error) {
+	const limit = 1024 * 1024
+	media, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil || (media != "application/json" && !strings.HasSuffix(media, "+json")) {
+		return nil, nil, errors.New("invalid profile identity response")
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || len(raw) > limit {
+		return nil, nil, errors.New("profile identity response unavailable")
+	}
+	decoded := raw
+	switch strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding"))) {
+	case "", "identity":
+	case "gzip":
+		reader, err := gzip.NewReader(bytes.NewReader(raw))
+		if err != nil {
+			return nil, nil, err
+		}
+		defer reader.Close()
+		decoded, err = io.ReadAll(io.LimitReader(reader, limit+1))
+		if err != nil || len(decoded) > limit {
+			return nil, nil, errors.New("profile identity response unavailable")
+		}
+	default:
+		return nil, nil, errors.New("unsupported profile identity encoding")
+	}
+	var envelope struct {
+		Data struct {
+			ID json.RawMessage `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(decoded, &envelope); err != nil {
+		return nil, nil, err
+	}
+	return raw, envelope.Data.ID, nil
 }
 
 func relayHeaders(source http.Header) http.Header {

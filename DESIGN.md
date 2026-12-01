@@ -98,7 +98,7 @@ Display abbreviated Thai months, Buddhist Era years and 24-hour `HH:mm` time. Co
 - Growing lists use bounded server pagination and server filters. Fetch only the first page; allow one next-page request, preserve rows/retry on failure, deduplicate IDs and ignore stale filtered responses.
 - Management data uses authenticated `/admin/api` with cookie/CSRF protections. Theme changes preserve these controls.
 - Certificate screens reflect actual CSR/import capabilities. Automatic signing/renewal is unavailable and must not be presented as successful.
-- Go API build/update, Jenkins integration and TAR packages remain paused. ERP deployment/migrations and Provider ID/ThaID activation are outside this release.
+- Hospital Go API source, adapters and update/agent controls are retired and removed. Gateway remains central and accepts only the ERP API module; its own Jenkins deployment is separate. ERP deployment/migrations and Provider ID/ThaID activation are outside this release.
 
 ## Build and verification
 

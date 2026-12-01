@@ -18,10 +18,7 @@ func TestBackendControlReturnsOnlySessionBoundConnectionIdentity(t *testing.T) {
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &envelope) != nil || len(envelope.Data) != 3 || envelope.Data["hospital_id"] != r.sites[code].ID || envelope.Data["hospital_code"] != code {
 			t.Fatal(w.Code, w.Body.String())
 		}
-		want := "go"
-		if code == "12448" {
-			want = "erp_api_module"
-		}
+		want := "erp_api_module"
 		if envelope.Data["backend"] != want || strings.Contains(w.Body.String(), "upstream-token") || strings.Contains(w.Body.String(), ".invalid") {
 			t.Fatal(w.Body.String())
 		}

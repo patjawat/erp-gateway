@@ -229,7 +229,7 @@ function resetEditor() {
   byId("add-submit").textContent = "บันทึกหน่วยงาน";
   byId("edit-warning").hidden = true;
   byId("form-description").textContent = "หน่วยงานใหม่จะอยู่ในสถานะรออนุมัติ ทดสอบการเชื่อมต่อก่อนเปิดให้เลือกบนแอป";
-  byId("key-help").textContent = "ใช้ค่าเดียวกับ HOSPITAL_GATEWAY_KEY ของหน่วยงาน อย่างน้อย 32 ตัวอักษร ระบบจะไม่แสดงค่านี้อีก";
+  byId("key-help").textContent = "ใช้ค่าเดียวกับ ERP_API_GATEWAY_KEY ของหน่วยงาน อย่างน้อย 32 ตัวอักษร ระบบจะไม่แสดงค่านี้อีก";
 }
 
 function openEditor(hospital) {
@@ -243,7 +243,7 @@ function openEditor(hospital) {
   byId("add-submit").textContent = "บันทึกการแก้ไข";
   byId("edit-warning").hidden = true;
   byId("form-description").textContent = "แก้ไขข้อมูลหน่วยงานและช่วงวันที่ใช้งาน รหัสสถานพยาบาลยังคงเดิม";
-  byId("key-help").textContent = "เว้นว่างเพื่อใช้กุญแจเดิม หากเปลี่ยนต้องตรงกับ HOSPITAL_GATEWAY_KEY ของหน่วยงาน และมีอย่างน้อย 32 ตัวอักษร";
+  byId("key-help").textContent = "เว้นว่างเพื่อใช้กุญแจเดิม หากเปลี่ยนต้องตรงกับ ERP_API_GATEWAY_KEY ของหน่วยงาน และมีอย่างน้อย 32 ตัวอักษร";
   validateDates();
   setAddOpen(true);
   byId("hospital-name").focus();

@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -46,7 +45,7 @@ func fixtureHospital(t *testing.T, code string, count func()) http.Handler {
 		}
 		switch r.URL.Path {
 		case "/api/status":
-			writeData(w, contracts.Status{HospitalCode: code, APIVersion: contracts.Version, ERPReachable: true})
+			writeData(w, contracts.Status{Backend: "erp_api_module", HospitalCode: code, APIVersion: contracts.Version, ERPReachable: true})
 			return
 		case "/api/auth/login":
 			var in contracts.Login
@@ -66,21 +65,11 @@ func fixtureHospital(t *testing.T, code string, count func()) http.Handler {
 		}
 		switch r.URL.Path {
 		case "/api/profile":
-			writeData(w, contracts.Profile{ID: json.RawMessage("7"), Username: "staff", Email: "staff@example.invalid", Employee: &contracts.Employee{ID: json.RawMessage("9"), Fullname: "Staff " + code, Department: "Department"}})
+			writeData(w, map[string]any{"id": 7, "username": "staff", "email": "staff@example.invalid", "employee": map[string]any{"id": 9, "fullname": "Staff " + code, "department": "Department"}})
 		case "/api/profile/avatar":
 			w.Header().Set("Content-Type", "image/gif")
 			_, _ = w.Write([]byte("GIF89a" + code))
-		case "/api/leaves":
-			page, _ := strconv.Atoi(r.URL.Query().Get("page"))
-			if page == 0 {
-				page = 1
-			}
-			perPage, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
-			if perPage == 0 {
-				perPage = 20
-			}
-			writeData(w, contracts.LeaveHistory{Items: []contracts.Leave{{ID: "1", LeaveType: "Leave " + code, Status: "Approve", StatusLabel: "อนุมัติ"}}, Page: page, PerPage: perPage, TotalCount: 1})
-		case "/depdrop/employee-by-id":
+		case "/api/personnel":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"results":[{"id":9,"fullname":"Test staff","position_name":"Nurse"}],"total_count":1}`))
 		default:
@@ -225,7 +214,7 @@ func TestTenantRoutingSuspensionAndReenable(t *testing.T) {
 	}
 	for _, entry := range []struct{ code, token string }{{a.Code, tokenA}, {b.Code, tokenB}} {
 		w = r.request(t, "GET", "/api/profile", nil, entry.token, false)
-		if w.Code != 200 || !strings.Contains(w.Body.String(), "Staff "+entry.code) || !strings.Contains(w.Body.String(), `"code":"`+entry.code+`"`) {
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "Staff "+entry.code) {
 			t.Fatal(w.Code, w.Body.String())
 		}
 		w = r.request(t, "GET", "/api/profile/avatar", nil, entry.token, false)
@@ -377,7 +366,7 @@ func TestPersonnelRelayUsesOnlySupportedQueryAndSafeFields(t *testing.T) {
 	h := r.add(t, "11447")
 	r.enable(t, h)
 	token := r.login(t, h.Code)
-	w := r.request(t, "GET", "/depdrop/employee-by-id?q=staff&page=1", nil, token, false)
+	w := r.request(t, "GET", "/api/personnel?q=staff&page=1", nil, token, false)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Test staff") || strings.Contains(w.Body.String(), "private") {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -392,7 +381,7 @@ func TestInstallationKeyFailurePreservesCentralSession(t *testing.T) {
 		return &http.Response{StatusCode: 401, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"error":{"code":"GATEWAY_UNAUTHORIZED","message":"bad key"}}`))}, nil
 	})
 	w := r.request(t, "GET", "/api/profile", nil, token, false)
-	if w.Code != 503 {
+	if w.Code != 401 || !strings.Contains(w.Body.String(), "GATEWAY_UNAUTHORIZED") {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	v, err := r.app.config.Store.session(context.Background(), token)
@@ -418,23 +407,5 @@ func TestStaleProbeCannotApproveEditedConfiguration(t *testing.T) {
 	w = r.request(t, "POST", "/admin/api/hospitals/"+h.ID+"/approve", nil, "", true)
 	if w.Code != 409 {
 		t.Fatal(w.Code, w.Body.String())
-	}
-}
-
-func TestProfileIdentityChangeRevokesTheSession(t *testing.T) {
-	r := rig(t)
-	h := r.add(t, "11447")
-	r.enable(t, h)
-	token := r.login(t, h.Code)
-	r.app.client.Transport = transportFunc(func(req *http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"data":{"id":8,"username":"another-user","employee":null,"avatar_url":null}}`))}, nil
-	})
-	w := r.request(t, "GET", "/api/profile", nil, token, false)
-	if w.Code != 401 || strings.Contains(w.Body.String(), "another-user") {
-		t.Fatal(w.Code, w.Body.String())
-	}
-	v, err := r.app.config.Store.session(context.Background(), token)
-	if err != nil || !v.revoked {
-		t.Fatal("changed identity did not revoke the central session", err)
 	}
 }

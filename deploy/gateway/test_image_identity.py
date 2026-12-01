@@ -56,17 +56,16 @@ class ImageIdentityTests(unittest.TestCase):
                 with self.assertRaises(guard.ImageRejected):
                     guard.verify_stream(guard.BoundedReader(io.BytesIO(archive)), IMAGE, digest, "linux/amd64", "/usr/local/bin/gateway")
 
-    def test_stream_limit_and_both_service_entrypoints(self):
-        archive, digest = image_tar(entrypoint="/usr/local/bin/hospital-api")
-        self.assertEqual(guard.verify_stream(guard.BoundedReader(io.BytesIO(archive)), IMAGE, digest, "linux/amd64", "/usr/local/bin/hospital-api"), digest + " linux/amd64")
+    def test_stream_limit_and_retired_hospital_entrypoint_rejected(self):
+        archive, digest = image_tar()
         with self.assertRaises(guard.ImageRejected):
-            guard.verify_stream(guard.BoundedReader(io.BytesIO(archive), 100), IMAGE, digest, "linux/amd64", "/usr/local/bin/hospital-api")
-
-    def test_standalone_helpers_remain_identical(self):
-        self.assertEqual((HERE / "verify-image-identity.py").read_bytes(), (ROOT / "api/deploy/hospital/verify-image-identity.py").read_bytes())
+            guard.verify_stream(guard.BoundedReader(io.BytesIO(archive), 100), IMAGE, digest, "linux/amd64", "/usr/local/bin/gateway")
+        archive, digest = image_tar(entrypoint="/usr/local/bin/hospital-api")
+        with self.assertRaises(guard.ImageRejected):
+            guard.verify_stream(guard.BoundedReader(io.BytesIO(archive)), IMAGE, digest, "linux/amd64", "/usr/local/bin/hospital-api")
 
     def test_installer_blocks_with_mock_classic_and_containerd_daemons(self):
-        installers = ((HERE / "install-gateway.sh", "gateway"), (ROOT / "api/deploy/hospital/install-hospital-api.sh", "hospital-api"))
+        installers = ((HERE / "install-gateway.sh", "gateway"),)
         for installer, service in installers:
             for scenario in ("classic", "containerd", "collision", "load_containerd", "bad_postload"):
                 with self.subTest(service=service, scenario=scenario), tempfile.TemporaryDirectory(prefix="image-id-fixture-") as folder:

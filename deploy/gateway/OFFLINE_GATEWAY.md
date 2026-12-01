@@ -117,25 +117,9 @@ Legacy env mode คงอ่าน cert/key จาก bind เดิม รั�
 
 ระบบที่มี `runtime.json` ใช้ persisted config ก่อน legacy env หากไฟล์/key หายหรือผิดจะเข้า recovery ไม่ initialize ทับข้อมูล เมื่อใช้ persisted mode สำรองทั้ง `gateway-data:/data` และ `gateway-config:/config` แยกอย่างปลอดภัยจาก offline CA backup
 
-## Jenkins และปุ่มอัปเดต Hospital API
+## ERP API เท่านั้น
 
-Jenkins build/publish เตรียม release ผู้ดูแลเลือกรุ่นและหนึ่ง/หลาย/ทุกหน่วยงานที่รองรับจาก Gateway แล้ว Updater ฝั่งลูกค้ารับงานเอง รุ่นนี้ส่ง **OCI image pin ด้วย manifest digest และ signed manifest** ส่วน signed TAR/resume/offline delivery ของ Updater ยังไม่รวม ไม่ใช้ Docker image config ID แทน registry manifest digest
-
-ตั้งความเชื่อถือครั้งแรกบน Gateway:
-
-```dotenv
-GATEWAY_UPDATE_REPOSITORIES=<exact OCI repository names, comma-separated>
-GATEWAY_UPDATE_SIGNING_PUBLIC_KEY=<base64 Ed25519 public key>
-GATEWAY_RELEASE_PUBLISH_TOKEN_SHA256=<SHA-256 hex of dedicated Jenkins publisher token>
-```
-
-Private signing key อยู่ Jenkins แยกจาก CA key ส่งเฉพาะ public key ไป Gateway/Updater Publisher token publish ได้เฉพาะ catalog ที่ลายเซ็นผ่าน ไม่มีสิทธิ์เริ่ม rollout ค่า policy ว่างปิด publishing/dispatch นำ env เข้า process ตาม release procedure ที่ตรวจแล้ว ไม่แก้ DB โดยตรง
-
-ใน workspace ดู `updater/README.md` และ `updater/deploy/jenkins/Jenkinsfile.API` สำหรับ pipeline/credentials/source-only build ชุดลูกค้าใช้ `api` กับ `updater` เป็นคนละ service ใน Compose project เดียว มีเพียง Updater ที่ได้รับ Docker socket Gateway และ Hospital API ไม่มี socket
-
-Updater ต้อง pin **Compose ทุกไฟล์ตามลำดับเดิม** ใน `UPDATER_COMPOSE_FILES` รวม network, MySQL CA, uploads, notifications และ `compose.usage.yml` ถ้าเปิด analytics พร้อม `UPDATER_COMPOSE_ENV_FILE` หากใช้ env file เฉพาะ มันตรวจ runtime inventory และ block หากไฟล์/volumes/networks ไม่ตรง ไม่ทิ้ง overlay เพื่อเปลี่ยนเฉพาะ image
-
-Usage/บุคลากรแสดงเมื่อ Hospital API รุ่นที่รองรับส่ง aggregate แล้ว `compose.usage.yml` เก็บ usage DB ใน volume ของ API เมื่อไม่มีข้อมูล Gateway แสดงว่ายังไม่มีข้อมูล ไม่ตีความเป็นศูนย์หรือยอดดาวน์โหลด Store
+Hospital Go API และช่องอัปเดต/Updater ของบริการนั้นถูกยกเลิกแล้ว Gateway คงเป็นระบบส่วนกลาง และเชื่อมเฉพาะ ERP API module ที่ยืนยัน `backend=erp_api_module` ผ่าน HTTPS/mTLS ไม่มี Go API fallback หรือปุ่มส่ง rollout การอัปเดต Gateway ใช้กระบวนการ Gateway เดิมแยกต่างหาก การเลิก source ไม่ได้ยืนยันว่า service เก่าบนเครื่องหน่วยงานถูกหยุดแล้ว
 
 ## ตรวจหลังเริ่มระบบ
 
@@ -145,6 +129,6 @@ docker compose ps
 docker compose logs --tail 50 gateway
 ```
 
-ใช้พอร์ต/Compose options จริง Health อาจเป็น setup/recovery หรือ process healthy เท่านั้น **ยังไม่ยืนยันการเชื่อม Hospital** ดูสถานะเว็บและทดสอบหน่วยงานที่อนุญาตผ่าน Gateway แยก ไม่เรียก deprecated ERP API module
+ใช้พอร์ต/Compose options จริง Health อาจเป็น setup/recovery หรือ process healthy เท่านั้น **ยังไม่ยืนยันการเชื่อม Hospital** ดูสถานะเว็บและทดสอบหน่วยงานที่อนุญาตผ่าน Gateway แยก ไม่เรียก retired legacy ERP API
 
 ถ้า setup code/Host/Origin ถูกปฏิเสธ ให้ใช้ localhost/SSH หรือ proxy HTTPS ที่ประกาศไว้ ไม่ลด Secure cookie/การตรวจ certificate Key เดิมหายต้องกู้ backup ไม่สร้างใหม่ ถ้า upgrade guard ปฏิเสธ ให้ตรวจ `.env`/overlays เดิมโดยไม่ลบ volume หากพอร์ต/พื้นที่มีปัญหาให้ตรวจสิ่งที่ใช้อยู่ ไม่ reset Docker/prune volume/หยุดบริการอื่นโดยเดา ไม่แชร์ credentials หรือ log ที่ยังไม่ปกปิด

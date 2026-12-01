@@ -125,7 +125,7 @@ scp "$WORK/gateway-client-chain.pem" \
 ```
 
 - **Gateway กลาง**: ตั้ง `GATEWAY_CLIENT_TLS_CERT_HOST_PATH` เป็นพาธใบ client ที่ตรวจแล้ว และ `GATEWAY_CLIENT_TLS_KEY_HOST_PATH` เป็น key เดิมบน Linux. CA นี้เซ็นโดยตรงจึงใช้ไฟล์ใบ client ใบเดียวได้ ตั้งให้บริการอ่าน key ได้โดยไม่เปิดให้คนอื่น และไม่คัดลอก key ไปกับชุดติดตั้ง
-- **แต่ละ Hospital API**: ส่งเฉพาะไฟล์ public **`gateway-client-ca.crt.pem`** จาก `$CA` ให้ผู้ดูแลผ่านช่องทางที่ตรวจสอบได้ ตรวจ SHA-256 certificate fingerprint ที่แสดงตอนสร้าง CA, ตั้งไฟล์นี้ใน `HOSPITAL_GATEWAY_CLIENT_CA_HOST_PATH` และตั้ง **SPKI pin ของใบ client** ที่สคริปต์พิมพ์ใน `HOSPITAL_GATEWAY_CLIENT_SPKI_SHA256`. ค่า CA certificate fingerprint กับค่า client SPKI pin เป็นคนละค่า
+- **แต่ละ ERP API module**: ส่งเฉพาะไฟล์ public **`gateway-client-ca.crt.pem`** จาก `$CA` ให้ผู้ดูแลผ่านช่องทางที่ตรวจสอบได้ ตรวจ SHA-256 certificate fingerprint ที่แสดงตอนสร้าง CA, ตั้งไฟล์ CA ที่ Nginx ใช้ตรวจ client และตั้งพาธที่ PHP อ่านได้ใน `ERP_API_GATEWAY_CLIENT_CA_FILE` พร้อม **SPKI pin ของใบ client** ใน `ERP_API_GATEWAY_CLIENT_SPKI_SHA256` ตาม [คู่มือตั้งค่า ERP API](ERP_API_SETUP.md). ค่า CA certificate fingerprint กับค่า client SPKI pin เป็นคนละค่า
 - **Mac**: `gateway-client-ca.key.pem` เป็นคีย์ CA แบบเข้ารหัส ต้องอยู่กับผู้ดูแลที่ออกใบเท่านั้น ห้ามส่งไป Gateway, Hospital หรือแอป
 
 ก่อนเปลี่ยนไฟล์ที่ใช้งาน ให้เก็บใบเดิมไว้และเตรียมย้อนกลับ หากต่ออายุด้วยคีย์เดิม SPKI ไม่เปลี่ยน หากเปลี่ยนคีย์ ให้เพิ่ม pin ใหม่และเก่าแบบคั่นจุลภาคที่ Hospital ตามแผนก่อนสลับใบ Gateway ทดสอบ mTLS ด้วยข้อมูลทดสอบ แล้วจึงถอด pin เดิม สคริปต์ออกใบในเครื่องเท่านั้น ไม่ SSH แก้ `.env` หรือ restart บริการ

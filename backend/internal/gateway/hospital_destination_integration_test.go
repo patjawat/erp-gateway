@@ -113,10 +113,6 @@ func TestRegistryDestinationTamperBlockedAcrossEveryTransport(t *testing.T) {
 		t.Fatal("ordinary upstream accepted altered registry")
 	}
 	req := httptest.NewRequest("POST", "https://gateway.example.invalid/api/attendance/photos", strings.NewReader("opaque"))
-	if resp, err := r.app.attendanceUploadUpstream(req, h, "must-not-escape", []byte("opaque"), "application/octet-stream"); err == nil {
-		resp.Body.Close()
-		t.Fatal("multipart path accepted altered registry")
-	}
 	w := httptest.NewRecorder()
 	r.app.serveBusinessRelay(w, req, h, "must-not-escape", "/api/attendance/photos")
 	if w.Code != http.StatusServiceUnavailable {

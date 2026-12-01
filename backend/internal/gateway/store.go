@@ -136,10 +136,6 @@ CREATE TABLE IF NOT EXISTS secrets_check (id INTEGER PRIMARY KEY CHECK(id=1), va
 		db.Close()
 		return nil, err
 	}
-	if err := s.migrateUpdates(); err != nil {
-		db.Close()
-		return nil, err
-	}
 	if err := s.migrateUsage(); err != nil {
 		db.Close()
 		return nil, err

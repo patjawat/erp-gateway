@@ -147,8 +147,8 @@ GATEWAY_IMAGE=YOUR_REGISTRY/gateway:VERSION GATEWAY_PULL_POLICY=always docker co
 - วันหมดอายุใช้ติดตามลูกค้า **ไม่ระงับ Mobile อัตโนมัติ** ผู้ดูแลสั่งระงับ/เปิดใช้เอง
 - Dashboard ใช้ผู้ใช้งานที่ยืนยันตัวตนไม่ซ้ำใน 30 วัน ÷ บุคลากรปัจจุบันในฐานเดียวกัน รวมหลายหน่วยงานด้วยผลรวมผู้ใช้ ÷ ผลรวมบุคลากร แยก Android/iOS ที่ตรวจพบออกจากจำนวนคนและยอดดาวน์โหลด Store
 - ใช้ aggregates จริงพร้อมช่วงเวลา/ความสด ถ้าข้อมูลขาด เก่า หรือยังไม่รองรับ แสดงสถานะนั้นแทนศูนย์ รายการและประวัติใช้ server pagination
-- คงสัญญา proxy/authentication เดิม การย้ายปลายทางจาก Go Hospital API ไป ERP API ใหม่เป็นงานถัดไป ไม่เรียกโมดูล ERP API เก่าที่เลิกใช้แล้วเป็น fallback
-- พัก Jenkins สำหรับ build Go API, TAR ทั้ง Go API/Gateway และ workflow ส่งอัปเดต Go API ผ่าน Gateway/Updater หน้า Angular ไม่มีคำสั่งเหล่านี้ สคริปต์สร้าง TAR จะหยุดพร้อมแจ้งเหตุผล การเปลี่ยนแปลงนี้ไม่ได้สั่งหยุด Jenkins หรือแก้เครื่องลูกค้า
+- ใช้ ERP API module เท่านั้นหลังยืนยัน backend marker ผ่าน HTTPS/mTLS; Hospital Go API และ compatibility handlers ถูกยกเลิกแล้ว ไม่มี Go/retired ERP fallback
+- ลบ Hospital Go API update/publish/agent routes และหน้าส่งงานอัปเดตแล้ว คง Jenkins และการอัปเดตของ Gateway เอง การเลิก source ไม่ได้ยืนยันว่า service เดิมบนเครื่องหน่วยงานถูกหยุดแล้ว
 - การอัปเดต ERP image/Compose/migrations และ Provider ID/ThaID ยังคงอยู่นอกขอบเขต
 
 Gateway client private key อยู่ที่ Gateway เท่านั้น โรงพยาบาลรับ public CA/pin และ key เฉพาะของตนตามการจัดการใบรับรองเดิม ไม่ส่ง key ของ Gateway ให้หน่วยงาน

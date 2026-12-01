@@ -98,77 +98,7 @@ func (s *Server) notificationHTTP(w http.ResponseWriter, r *http.Request) {
 		writeData(w, map[string]bool{"registered": true})
 		return
 	}
-	if r.URL.Path == "/api/notifications" {
-		if r.Method != http.MethodGet {
-			fail(w, 405, "METHOD_NOT_ALLOWED", "วิธีเรียกไม่ถูกต้อง")
-			return
-		}
-		if _, e := contracts.ParseNotificationSelection(r.URL.RawQuery); e != nil {
-			fail(w, 400, "INVALID_REQUEST", "ตัวเลือกไม่ถูกต้อง")
-			return
-		}
-	}
-	resp, e := s.upstream(r.Context(), h, r.Method, r.URL.RequestURI(), token, notificationRequestBody(w, r))
-	if e != nil {
-		upstreamUnavailable(w)
-		return
-	}
-	if resp.StatusCode != 200 {
-		s.relayError(w, resp, false)
-		return
-	}
-	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/notifications/") && r.URL.Path != "/api/notifications/summary" {
-		if strings.HasSuffix(r.URL.Path, "/leave") {
-			var v contracts.NotificationLeaveDetail
-			if readEnvelope(resp, &v) != nil || !contracts.ValidNotificationID(v.ID) || v.TotalDays < 0 {
-				upstreamUnavailable(w)
-				return
-			}
-			if !s.stillActive(w, r, h) {
-				return
-			}
-			writeData(w, v)
-			return
-		}
-		var v contracts.Notification
-		if readEnvelope(resp, &v) != nil || !contracts.ValidNotification(v) {
-			upstreamUnavailable(w)
-			return
-		}
-		if !s.stillActive(w, r, h) {
-			return
-		}
-		writeData(w, v)
-		return
-	}
-	if r.URL.Path == "/api/notifications" {
-		var page contracts.NotificationPage
-		if e = readEnvelope(resp, &page); e != nil || page.Items == nil || len(page.Items) > contracts.NotificationPageSize || page.UnreadCount < 0 || page.HasMore != (page.NextCursor != "") {
-			upstreamUnavailable(w)
-			return
-		}
-		for _, item := range page.Items {
-			if !contracts.ValidNotification(item) {
-				upstreamUnavailable(w)
-				return
-			}
-		}
-		if !s.stillActive(w, r, h) {
-			return
-		}
-		writeData(w, page)
-		return
-	}
-	var summary contracts.NotificationSummary
-	if e = readEnvelope(resp, &summary); e != nil || summary.UnreadCount < 0 {
-		upstreamUnavailable(w)
-		return
-	}
-	summary.PushEnabled = summary.Enabled && s.config.NotificationSender != nil
-	if !s.stillActive(w, r, h) {
-		return
-	}
-	writeData(w, summary)
+	fail(w, http.StatusNotFound, "NOT_FOUND", "ไม่พบรายการที่ร้องขอ")
 }
 
 func (s *Server) adminNotificationSummary(w http.ResponseWriter, r *http.Request) {
@@ -211,16 +141,6 @@ func (s *Server) adminNotificationSummary(w http.ResponseWriter, r *http.Request
 		age = max(int64(0), time.Now().Unix()-oldest)
 	}
 	writeData(w, map[string]any{"provider_configured": s.config.NotificationSender != nil, "jobs": counts, "oldest_pending_seconds": age})
-}
-func notificationRequestBody(w http.ResponseWriter, r *http.Request) []byte {
-	if r.Method != http.MethodPost {
-		return nil
-	}
-	raw, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
-	if e != nil {
-		return []byte("invalid")
-	}
-	return raw
 }
 func decodeNotificationInput(w http.ResponseWriter, r *http.Request, v any) bool {
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
