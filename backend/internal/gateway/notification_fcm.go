@@ -76,8 +76,9 @@ func (s *FCMSender) Send(ctx context.Context, token, hospital string, item contr
 	collapse := hex.EncodeToString(sum[:])
 	message := map[string]any{"message": map[string]any{
 		"fid": token, "notification": map[string]string{"title": item.Notification.Title, "body": item.Notification.Message},
-		"data":    map[string]string{"hospital_code": hospital, "notification_id": item.ID, "service": item.Notification.Target.Service, "target_id": item.Notification.Target.ID, "action": item.Notification.Target.Action},
-		"android": map[string]any{"priority": "high", "ttl": "86400s", "notification": map[string]any{"channel_id": "hospital_erp_notifications", "sound": "default", "tag": hospital + "_" + item.ID, "notification_count": item.UnreadCount}},
+		"data": map[string]string{"hospital_code": hospital, "notification_id": item.ID, "service": item.Notification.Target.Service, "target_id": item.Notification.Target.ID, "action": item.Notification.Target.Action},
+		// Match Mobile's local summary identity so launchers count one aggregate.
+		"android": map[string]any{"priority": "high", "ttl": "86400s", "notification": map[string]any{"channel_id": "hospital_erp_notifications", "sound": "default", "tag": "hospital_erp_unread_summary", "notification_count": item.UnreadCount}},
 		"apns":    map[string]any{"headers": map[string]string{"apns-push-type": "alert", "apns-priority": "10", "apns-collapse-id": collapse, "apns-expiration": strconv.FormatInt(time.Now().Add(24*time.Hour).Unix(), 10)}, "payload": map[string]any{"aps": map[string]any{"sound": "default", "badge": item.UnreadCount}}},
 	}}
 	body, _ := json.Marshal(message)

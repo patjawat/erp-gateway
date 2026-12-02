@@ -131,6 +131,21 @@ func TestFCMUsesFIDSoundBadgeAndGenericPayload(t *testing.T) {
 	if aps["sound"] != "default" || aps["badge"] != float64(3) {
 		t.Fatal("missing sound/badge")
 	}
+	android := message["android"].(map[string]any)["notification"].(map[string]any)
+	if android["notification_count"] != float64(3) || android["tag"] != "hospital_erp_unread_summary" {
+		t.Fatal("Android must replace the shared unread notification with the server count")
+	}
+	next := notifyPushFixture()
+	next.ID, next.Notification.ID, next.UnreadCount = "2", "2", 4
+	if e := sender.Send(context.Background(), "abcdefghijklmnopqrstuv", "11447", next, "next-job"); e != nil {
+		t.Fatal(e)
+	}
+	message = body["message"].(map[string]any)
+	android = message["android"].(map[string]any)["notification"].(map[string]any)
+	data = message["data"].(map[string]any)
+	if android["notification_count"] != float64(4) || android["tag"] != "hospital_erp_unread_summary" || data["notification_id"] != "2" {
+		t.Fatal("next Android notification must replace the same badge while retaining its own routing metadata")
+	}
 }
 func TestFCMRetryAfterAndInvalidRegistration(t *testing.T) {
 	for _, tc := range []struct {
