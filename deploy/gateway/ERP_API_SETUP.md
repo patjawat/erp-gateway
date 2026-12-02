@@ -2,7 +2,7 @@
 
 ใช้กับเส้นทาง **Gateway → HTTPS/mTLS → Nginx → ERP** โดย ERP ต้องมีโมดูล API ใหม่แล้ว
 
-ใน Gateway เปิด **ตั้งค่า → คู่มือตั้งค่า ERP API** ดูคำอธิบายทั้ง 7 ค่าและคัดลอก SPKI จากใบรับรอง Gateway ที่เปิดใช้อยู่ได้โดยตรง หากใช้ host Nginx เดิม ให้กรอกโดเมนและ **พอร์ต ERP ภายใน** แล้วคัดลอก config ตัวอย่างนี้ใช้ `demo.hospital-erp.org` กับพอร์ต `11447` ส่วน HTTPS ภายนอกใช้พอร์ต `443`
+ใน Gateway เปิด **ตั้งค่า → คู่มือตั้งค่า ERP API** ดูคำอธิบายค่าตั้งและคัดลอก SPKI จากใบรับรอง Gateway ที่เปิดใช้อยู่ได้โดยตรง หากใช้ host Nginx เดิม ให้กรอกโดเมนและ **พอร์ต ERP ภายใน** แล้วคัดลอก config ตัวอย่างนี้ใช้ `demo.hospital-erp.org` กับพอร์ต `11447` ส่วน HTTPS ภายนอกใช้พอร์ต `443`
 
 เลือกใช้ ingress เดิมเพียงวิธีเดียว: หากใช้บริการ `api-nginx` ที่จัดให้ใน `erp-production` ให้ใช้ `.env` และ template ของ Compose ชุดนั้น ไม่ต้องสร้างไฟล์ proxy-secret หรือคัดลอก config host Nginx ซ้ำ หากไม่ได้ใช้ Mobile API ไม่ต้องเพิ่ม secrets/CA/บริการเหล่านี้เพื่อเปิดเว็บ ERP ตามปกติ
 
@@ -15,7 +15,6 @@
 | `ERP_API_HOSPITAL_CODE` | รหัสหน่วยงาน 5 หลักตรงกับ Gateway |
 | `ERP_API_GATEWAY_KEY` | กุญแจหน่วยงานเดียวกับใน Gateway |
 | `ERP_API_TOKEN_SECRET` | กุญแจลงนาม token ใช้เฉพาะ ERP แยกจากกุญแจอื่น |
-| `ERP_API_GATEWAY_CLIENT_CA_FILE` | พาธ CA **ภายใน ERP container** ที่ PHP อ่านได้ |
 | `ERP_API_GATEWAY_CLIENT_SPKI_SHA256` | ลายนิ้วมือกุญแจสาธารณะ กด **คัดลอก SPKI** จากใบรับรอง Gateway ที่เปิดใช้อยู่ |
 | `ERP_API_TRUSTED_PROXY_CIDRS` | CIDR ที่ได้จากคำสั่งตรวจ IP ในคู่มือ Gateway โดยวัด IP ต้นทางที่ ERP เห็นจริง |
 | `ERP_API_PROXY_SECRET` | ค่าเดียวกันระหว่าง Nginx กับ ERP: profile `api` ใช้ `.env` เดียว; host Nginx ใช้ include ที่มีค่าตรงกัน |
@@ -55,11 +54,13 @@ openssl rand -hex 32
 
 ERP ใช้ค่านี้ลงนามและตรวจ token ของผู้ใช้ API ต้องมีอย่างน้อย 32 ไบต์และแยกจากกุญแจอื่น เก็บค่าเดิมข้ามการ restart/อัปเดต การเปลี่ยนค่านี้ทำให้ token เดิมตรวจไม่ผ่านและผู้ใช้ Mobile ต้องเข้าสู่ระบบใหม่ ไม่ใช่การเปลี่ยนรหัสผ่านผู้ใช้ ERP
 
-### `ERP_API_GATEWAY_CLIENT_CA_FILE` — ไฟล์ CA สาธารณะ
+### ไฟล์ CA สาธารณะสำหรับ Gateway
 
 ขอไฟล์ `gateway-client-ca.crt.pem` จากผู้ดูแลที่ลงนาม client certificate ของ Gateway หากใช้คู่มือ CA เดิม ไฟล์อยู่ใต้ `~/.hospital-erp-pki/central-gateway-client-ca/` บน Mac ผู้ลงนาม ตัวสร้างสคริปต์ในคู่มือบน Gateway ใช้ public CA จาก chain ที่เปิดใช้อยู่ได้เมื่อระบบตรวจสอบ chain สำเร็จ หากติดตั้งเดิมมีเฉพาะใบ client ให้ใช้ CA เดิมจากผู้ลงนามและนำเข้า chain ที่ครบก่อนสร้างสคริปต์
 
-วางไฟล์ให้ทั้ง Nginx และ ERP อ่านได้ ค่านี้เป็น **พาธภายใน ERP container ที่ PHP อ่านได้** เช่น `/etc/erp-api/ca/gateway-client-ca.crt.pem` สำหรับ mount ของ `erp-production` ส่วนพาธ CA ในตัวสร้าง config บน Gateway เป็นพาธที่ **Nginx** เห็น ทั้งสองอาจต่างกันแม้ใช้ไฟล์เดียวกัน การตั้งพาธอย่างเดียวไม่ได้ mount ไฟล์เข้า container
+วางไฟล์บนเซิร์ฟเวอร์แล้วใช้ Compose mount เข้า ERP ตามตัวอย่างในคู่มือ PHP ใช้พาธมาตรฐาน `/etc/erp-api/gateway-client-ca.crt.pem` ภายในคอนเทนเนอร์ ส่วน Nginx ใช้พาธไฟล์ที่มองเห็นจากเครื่องหรือคอนเทนเนอร์ของ Nginx
+
+เมื่ออัปเกรดชุดเดิม ให้ปรับ mount ไปยังพาธมาตรฐานพร้อมอัปเดตอิมเมจ ERP รุ่นที่รองรับ ก่อนลบ `ERP_API_GATEWAY_CLIENT_CA_FILE` ออกจาก `.env` ชุด `erp-production` ต้องใช้ Compose รุ่นที่ mount โฟลเดอร์ CA ไปยัง `/etc/erp-api` ของ ERP
 
 ใช้เฉพาะ public CA ที่ลงนามใบ client ของ Gateway ไม่ใช่ CA ของใบ HTTPS เว็บไซต์ ไม่ต้องนำ private key ของ Gateway หรือ CA มาวางที่ ERP
 
@@ -72,6 +73,14 @@ ERP ใช้ค่านี้ลงนามและตรวจ token ขอ
 ### `ERP_API_TRUSTED_PROXY_CIDRS` — Nginx ที่ ERP เชื่อถือ
 
 เส้นทางคือ `Gateway → Nginx → ERP` โดย Nginx ตรวจ mTLS แล้วส่งผลให้ ERP ผ่าน headers ค่านี้บอกว่า ERP ยอมรับผลตรวจจาก **socket peer ของ Nginx ใด** โดยตรวจร่วมกับ proxy secret เพื่อป้องกันการเข้า ERP โดยตรงแล้วปลอม headers จึงยังจำเป็นกับโครงสร้างนี้ **ตั้งค่าที่ `.env` ของ ERP** ช่องในคู่มือ Gateway ใช้ทำข้อความสำหรับคัดลอก
+
+**ถ้า Nginx รันบน Docker host โดยตรงและส่งเข้า ERP ผ่านพอร์ตที่เปิดบนเครื่อง** เช่น `127.0.0.1:81` ให้รันบนเครื่อง ERP โดยเปลี่ยน `demo` เป็นชื่อคอนเทนเนอร์จริง
+
+```sh
+docker inspect -f '{{range .NetworkSettings.Networks}}{{if .Gateway}}{{printf "%s/32\n" .Gateway}}{{end}}{{end}}' demo
+```
+
+คำสั่งจะแสดง IPv4 ของ Docker bridge gateway พร้อม `/32` ถ้าได้ค่าเดียว เช่น `172.18.0.1/32` ให้ใช้เป็นค่าเบื้องต้นใน `.env` เช่น `ERP_API_TRUSTED_PROXY_CIDRS=172.18.0.1/32` แล้ว recreate เฉพาะ ERP และทดสอบผ่าน Gateway ถ้าผลว่าง มีหลายค่า หรือทดสอบไม่ผ่าน ให้ตรวจ IP ผ่าน Gateway ตามขั้นตอนด้านล่าง
 
 1. บันทึก URL HTTPS ของหน่วยงานกับ Gateway key ในทะเบียนหน่วยงาน แล้วโหลด config, CA และ proxy secret ใน ERP/Nginx ก่อน เว้น CIDR ไว้ได้ระหว่างเตรียมชุดติดตั้ง
 2. เปิด **ตั้งค่า → คู่มือตั้งค่า ERP API** กรอกโดเมน ERP ที่ตรงกับ URL ในทะเบียนและรหัสหน่วยงาน 5 หลัก เช่น `88888`

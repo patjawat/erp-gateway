@@ -14,7 +14,6 @@ export interface ErpApiInstallDraft {
   role: "combined" | "erp" | "nginx";
   hospitalCode: string;
   trustedProxyCidrs: string;
-  erpCaPath: string;
 }
 
 type InstallErrors = Partial<Record<keyof ErpApiInstallDraft | "config" | "trust" | "fingerprint" | "transport", string>>;
@@ -25,7 +24,6 @@ export function defaultErpApiInstallDraft(): ErpApiInstallDraft {
     role: "combined",
     hospitalCode: "",
     trustedProxyCidrs: "",
-    erpCaPath: "/etc/erp-api/gateway-client-ca.crt.pem",
   };
 }
 
@@ -257,7 +255,6 @@ export function buildErpApiInstall(
   const trustedProxyInput = draft.trustedProxyCidrs.trim();
   const trustedProxyLine = trustedProxyEnvLine(trustedProxyInput);
   if (needsERP && trustedProxyInput && !trustedProxyLine) errors.trustedProxyCidrs = "กรอก IP/CIDR ของ Nginx ที่ PHP เห็นจริง คั่นด้วย comma ไม่ใช้ /0";
-  if (needsERP && draft.deployment === "host-nginx" && !absolutePath(draft.erpCaPath)) errors.erpCaPath = "กรอกพาธเต็มของ CA ภายใน ERP container";
   const pin = fingerprint.toLowerCase();
   if (!/^[a-f0-9]{64}$/.test(pin)) errors.fingerprint = "โหลด SPKI ของใบรับรอง Gateway ที่เปิดใช้อยู่ก่อน";
   if (trust?.status !== "ready" || !certificates(trust.ca_pem, 1) || !certificates(trust.client_pem, 1)
@@ -275,7 +272,6 @@ export function buildErpApiInstall(
   const root = values.rootPath;
   const composeAPI = draft.deployment === "compose-api";
   const caPath = composeAPI ? root + "/secrets/api/ca/gateway-client-ca.crt.pem" : values.caPath;
-  const caContainerPath = composeAPI ? "/etc/erp-api/ca/gateway-client-ca.crt.pem" : draft.erpCaPath;
   const secretPath = values.secretPath;
   const privateDir = secretPath.slice(0, secretPath.lastIndexOf("/"));
   const candidate = root + "/erp-api.nginx.conf.example";
@@ -367,7 +363,6 @@ export function buildErpApiInstall(
     "# ERP_API_GATEWAY_KEY=<existing key matching this hospital in Gateway>",
     "# ERP_API_TOKEN_SECRET=<existing ERP-only token signing secret>",
     "ERP_API_HOSPITAL_CODE=" + draft.hospitalCode,
-    "ERP_API_GATEWAY_CLIENT_CA_FILE=" + caContainerPath,
     "ERP_API_GATEWAY_CLIENT_SPKI_SHA256=" + pin,
     ...(trustedProxyLine ? [trustedProxyLine] : [
       "# Check the proxy peer in the Gateway setup guide after loading Nginx and ERP configuration.",
@@ -380,7 +375,7 @@ export function buildErpApiInstall(
     : [
       "# Merge with the existing ERP service; retain its current image, volumes and env_file entries.",
       "volumes:",
-      "  - " + sq(caPath + ":" + caContainerPath + ":ro"),
+      "  - " + sq(caPath + ":/etc/erp-api/gateway-client-ca.crt.pem:ro"),
       "env_file:",
       "  - " + sq(mainEnv),
     ].join("\n");

@@ -2,7 +2,7 @@
   <div>
     <h2 [id]="controlPrefix + '-heading'">คู่มือตั้งค่า ERP API</h2>
     <p class="guide-intro">กรอกข้อมูลเพื่อสร้าง config สำหรับ Nginx เดิมที่รับ HTTPS แล้วส่งต่อเข้า ERP</p>
-    <p class="guide-intro">หากใช้บริการ api-nginx ใน erp-production ให้ใช้ template ของ Compose เดิม อ่านค่าตั้งทั้ง 7 ตัวด้านล่างและคัดลอก SPKI ได้โดยไม่ต้องสร้าง config Nginx ซ้ำ</p>
+    <p class="guide-intro">หากใช้บริการ api-nginx ใน erp-production ให้ใช้ template ของ Compose เดิม อ่านค่าตั้งด้านล่างและคัดลอก SPKI ได้โดยไม่ต้องสร้าง config Nginx ซ้ำ</p>
   </div>
 
   <div class="form-grid guide-fields">
@@ -109,8 +109,10 @@
     <li>
       <strong>เตรียม ERP, CA และ proxy secret</strong>
       <p>ERP ต้องมีโมดูล API ใหม่แล้ว ตั้งค่าด้านล่างใน <code>.env</code> ของชุดติดตั้ง ERP ที่อยู่ข้าง <code>docker-compose.yml</code> ไม่ใช่ <code>.env</code> ของ Gateway และไม่ใช่ไฟล์ <code>.env.example</code> ในซอร์สโมดูล</p>
+      <p>ใช้ public CA ที่ลงนามใบ client ของ Gateway โดยเตรียมไฟล์บนเซิร์ฟเวอร์ตามชุดติดตั้ง แล้ว mount เข้า ERP ด้วย Compose ส่วน Nginx อ่านไฟล์จากพาธที่ตั้งใน config ของ Nginx</p>
+      <p>ERP รุ่นที่ใช้พาธ CA มาตรฐานอ่านไฟล์จาก mount นี้โดยตรง หากอัปเกรดชุดเดิม ให้ปรับ mount และอัปเดตอิมเมจ ERP พร้อมกันก่อนลบค่าพาธ CA เดิมใน .env</p>
       <details open>
-        <summary>ค่าใน ERP ทั้ง 7 ตัว: เอามาจากไหนและใส่อย่างไร</summary>
+        <summary>ค่าใน ERP เอามาจากไหนและใส่อย่างไร</summary>
         <p><strong>SPKI, token secret และ proxy secret ใช้คนละค่า</strong> คัดลอก SPKI จากใบรับรอง Gateway ส่วน proxy secret ใน <code>.env</code> ต้องตรงกับค่าที่ Nginx ใช้</p>
         <p>ถ้าตั้งค่าไว้แล้วให้ใช้ค่าเดิมต่อ สำหรับการติดตั้งใหม่ ให้รันคำสั่งนี้แยกครั้งสำหรับ Gateway key, token secret และ proxy secret เพื่อให้ได้ค่าลับคนละค่า</p>
         <code class="guide-command">openssl rand -hex 32</code>
@@ -122,8 +124,6 @@
           <dd><p>กุญแจยืนยันว่า Gateway ติดต่อ ERP ของหน่วยงานนี้ หากยังไม่มีให้สร้างด้วยคำสั่งสุ่มด้านบน แล้วใส่ค่าเดียวกันทั้งหลัง <code>ERP_API_GATEWAY_KEY=</code> ใน ERP และช่องกุญแจของหน่วยงานใน Gateway กุญแจนี้ไม่ใช่รหัสผ่านผู้ใช้</p><p>หากมีค่าเดิมแล้วให้ใช้ต่อ ช่องแก้ไขใน Gateway ไม่แสดงกุญแจที่บันทึกไว้ หากเปลี่ยนต้องเปลี่ยนทั้งสองฝั่ง แล้วทดสอบและอนุมัติใหม่</p></dd>
           <dt>ERP_API_TOKEN_SECRET</dt>
           <dd><p>กุญแจที่ ERP ใช้ลงนามและตรวจ token ของผู้ใช้ API ผู้ดูแลสร้างเอง ไม่ต้องขอจาก Gateway รัน <code>openssl rand -hex 32</code> อีกครั้งเพื่อให้ได้ค่าคนละชุดกับกุญแจอื่น แล้ววางผลลัพธ์ครบ 64 ตัวหลัง <code>ERP_API_TOKEN_SECRET=</code> ใน ERP</p><p>ค่านี้เก็บเฉพาะ ERP ไม่ต้องกรอกใน Gateway ต้องมีอย่างน้อย 32 ไบต์ เก็บค่าเดิมข้ามการ restart/อัปเดต การเปลี่ยนค่านี้ทำให้ token เดิมตรวจไม่ผ่านและผู้ใช้ Mobile ต้องเข้าสู่ระบบใหม่</p></dd>
-          <dt>ERP_API_GATEWAY_CLIENT_CA_FILE</dt>
-          <dd><p>พาธไฟล์ CA สาธารณะที่ใช้ตรวจใบ client ของ Gateway ตัวสร้างสคริปต์ด้านบนใช้ public CA จาก chain ที่เปิดใช้อยู่และตรวจสอบแล้วเพื่อสร้างไฟล์ตรงบนเซิร์ฟเวอร์ได้ หากใช้คู่มือเดิม ขอไฟล์ <code>gateway-client-ca.crt.pem</code> จากผู้ลงนาม ซึ่งอยู่ใต้ <code>~/.hospital-erp-pki/central-gateway-client-ca/</code> บน Mac ผู้ลงนาม ใช้ CA เดิมร่วมกันได้เมื่อเป็นผู้ออกใบ client ชุดเดียวกัน</p><p>วางไฟล์ให้ทั้ง Nginx และ ERP อ่านได้ โดยค่านี้ต้องเป็นพาธที่ PHP เห็นภายใน ERP container เช่น <code>/etc/erp-api/ca/gateway-client-ca.crt.pem</code> สำหรับ mount ของ <code>erp-production</code> ส่วนช่องพาธ CA ด้านบนเป็นพาธที่ Nginx เห็น การพิมพ์พาธอย่างเดียวไม่ได้ mount ไฟล์ให้</p><p>ใช้เฉพาะ public CA ของใบ client ไม่ใช่ใบ HTTPS ของเว็บไซต์ และไม่ต้องนำ private key ของ Gateway หรือ CA มาวางที่ ERP</p></dd>
           <dt>ERP_API_GATEWAY_CLIENT_SPKI_SHA256</dt>
           <dd>
             <p>ลายนิ้วมือ SHA-256 ของ public key ในใบรับรอง Gateway ที่เปิดใช้อยู่ ระบบดึงจาก API ใบรับรองเดิมให้ด้านล่าง กดคัดลอกแล้ววางหลัง <code>ERP_API_GATEWAY_CLIENT_SPKI_SHA256=</code> ใน ERP ได้เลย</p>

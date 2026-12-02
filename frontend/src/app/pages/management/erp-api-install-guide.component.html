@@ -47,12 +47,6 @@
       <span class="help" [id]="controlPrefix + '-hospitalCode-help'">ตรงกับทะเบียนใน Gateway รักษาเลขศูนย์นำหน้า</span>
       @if (generated().errors.hospitalCode) { <span class="field-error" [id]="controlPrefix + '-hospitalCode-error'">{{ generated().errors.hospitalCode }}</span> }
     </label>
-    <label class="field" [for]="controlPrefix + '-erpCaPath'">
-      พาธ CA ภายในคอนเทนเนอร์ ERP
-      <input [id]="controlPrefix + '-erpCaPath'" type="text" maxlength="1024" autocomplete="off" spellcheck="false" [readOnly]="draft().deployment === 'compose-api'" [value]="draft().erpCaPath" (input)="textInput('erpCaPath', $event)" [attr.aria-invalid]="!!generated().errors.erpCaPath" [attr.aria-describedby]="controlPrefix + '-erpCaPath-help ' + controlPrefix + '-erpCaPath-error'" />
-      <span class="help" [id]="controlPrefix + '-erpCaPath-help'">ใช้ปลายทางของ volume mount ที่ PHP อ่านได้ พาธ CA ด้านบนเป็นตำแหน่งที่ Nginx ใช้</span>
-      @if (generated().errors.erpCaPath) { <span class="field-error" [id]="controlPrefix + '-erpCaPath-error'">{{ generated().errors.erpCaPath }}</span> }
-    </label>
     }
   </div>
 
@@ -60,6 +54,15 @@
   <section [attr.aria-labelledby]="controlPrefix + '-peer-heading'">
     <h4 [id]="controlPrefix + '-peer-heading'"><code>ERP_API_TRUSTED_PROXY_CIDRS</code></h4>
     <p>ค่านี้มาจาก <code>REMOTE_ADDR</code> ที่ ERP เห็นเมื่อ Gateway ส่งคำขอผ่าน Nginx</p>
+    @if (dockerPeerCommand(); as command) {
+    <p>เมื่อ Nginx รันบน Docker host โดยตรงและส่งเข้า ERP ผ่านพอร์ตที่เปิดบนเครื่อง เช่น <code>127.0.0.1:81</code> ให้รันคำสั่งนี้บนเครื่อง ERP เปลี่ยน <code>demo</code> เป็นชื่อคอนเทนเนอร์จริง</p>
+    <div class="output-heading">
+      <label [for]="controlPrefix + '-docker-cidr-command'">คำสั่งดู CIDR จาก Docker</label>
+      <button class="button" type="button" (click)="copy('dockerPeer', dockerPeerOutput)">คัดลอกคำสั่ง Docker</button>
+    </div>
+    <textarea #dockerPeerOutput class="install-output peer-single-line" [id]="controlPrefix + '-docker-cidr-command'" readonly wrap="off" spellcheck="false" rows="1" [value]="command"></textarea>
+    <p class="help">คำสั่งแสดง IPv4 ของ Docker bridge gateway พร้อม <code>/32</code> ถ้าได้ค่าเดียว เช่น <code>172.18.0.1/32</code> ให้ใช้เป็นค่าเบื้องต้นในช่อง IP/CIDR คัดลอกบรรทัด <code>.env</code> ด้านล่าง แล้ว recreate ERP และทดสอบผ่าน Gateway ถ้าผลว่าง มีหลายค่า หรือทดสอบไม่ผ่าน ให้ตรวจ IP ผ่าน Gateway ตามขั้นตอนถัดไป</p>
+    }
     <ol class="peer-steps">
       <li>บันทึกโดเมน HTTPS และ Gateway key ของหน่วยงานในทะเบียน แล้วโหลด CA, proxy secret และ config ใน ERP/Nginx ก่อน ช่อง CIDR เว้นว่างไว้ได้ระหว่างนี้</li>
       @if (hasSecureOrigin) {
@@ -92,7 +95,7 @@
       <label [for]="controlPrefix + '-peer-env-line'">บรรทัดสำหรับ .env ของ ERP</label>
       <button class="button" type="button" [disabled]="!peerEnvLine()" (click)="copy('peerEnv', peerEnvOutput)">คัดลอกบรรทัด .env</button>
     </div>
-    <textarea #peerEnvOutput class="install-output peer-env-line" [id]="controlPrefix + '-peer-env-line'" readonly wrap="off" spellcheck="false" rows="1" [value]="peerEnvLine()" placeholder="ตรวจ IP หรือวางผลด้านบน"></textarea>
+    <textarea #peerEnvOutput class="install-output peer-single-line" [id]="controlPrefix + '-peer-env-line'" readonly wrap="off" spellcheck="false" rows="1" [value]="peerEnvLine()" placeholder="ตรวจ IP หรือวางผลด้านบน"></textarea>
   </section>
   }
 

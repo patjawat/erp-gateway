@@ -14,7 +14,7 @@ import {
 } from "./erp-api-install";
 
 let installSequence = 0;
-type CopyKind = "script" | "env" | "compose" | "checks" | "peer" | "peerEnv";
+type CopyKind = "script" | "env" | "compose" | "checks" | "peer" | "peerEnv" | "dockerPeer";
 interface ProxyPeerResult {
   hospital_code: string;
   api_url: string;
@@ -48,7 +48,7 @@ const proxyRouteFields = ["domain", "backendHost", "backendScheme", "erpPort"] a
     .peer-steps li { margin-block: 6px; }
     .peer-command { min-height: 8rem; }
     .peer-input { margin-top: 12px; }
-    .peer-env-line { min-height: 3rem; resize: vertical; }
+    .peer-single-line { min-height: 3rem; resize: vertical; }
     .creation-method { display: flex; flex-wrap: wrap; gap: 12px 24px; border: 0; margin: 16px 0; padding: 0; }
     .creation-method legend { margin-bottom: 8px; font-weight: 600; }
     .creation-method label { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
@@ -97,6 +97,12 @@ export class ErpApiInstallGuideComponent implements OnDestroy {
   readonly peerError = signal("");
   readonly peerEnvLine = computed(() => trustedProxyEnvLine(this.draft().trustedProxyCidrs));
   readonly hasSecureOrigin = this.origin.startsWith("https://");
+  readonly dockerPeerCommand = computed(() => {
+    const { deployment, role } = this.draft();
+    return deployment === "host-nginx" && role === "combined"
+      ? String.raw`docker inspect -f '{{range .NetworkSettings.Networks}}{{if .Gateway}}{{printf "%s/32\n" .Gateway}}{{end}}{{end}}' demo`
+      : "";
+  });
   readonly peerRequest = computed(() => {
     const config = this.currentConfig();
     const draft = this.draft();
@@ -121,7 +127,7 @@ export class ErpApiInstallGuideComponent implements OnDestroy {
     this.feedback.set("");
   }
 
-  textInput(field: "hospitalCode" | "erpCaPath" | "trustedProxyCidrs", event: Event): void {
+  textInput(field: "hospitalCode" | "trustedProxyCidrs", event: Event): void {
     const input = event.target as HTMLInputElement;
     const value = field === "trustedProxyCidrs"
       ? input.value.trim().replace(/^ERP_API_TRUSTED_PROXY_CIDRS\s*=\s*/, "")
@@ -137,9 +143,6 @@ export class ErpApiInstallGuideComponent implements OnDestroy {
     this.draft.update((draft) => ({
       ...draft, deployment, role: "combined",
       trustedProxyCidrs: deployment === draft.deployment ? draft.trustedProxyCidrs : "",
-      erpCaPath: deployment === "compose-api"
-        ? "/etc/erp-api/ca/gateway-client-ca.crt.pem"
-        : "/etc/erp-api/gateway-client-ca.crt.pem",
     }));
     this.feedback.set("");
   }
@@ -194,6 +197,7 @@ export class ErpApiInstallGuideComponent implements OnDestroy {
   private copyValue(kind: CopyKind): string {
     if (kind === "peer") return this.peerCommand();
     if (kind === "peerEnv") return this.draft().role === "nginx" ? "" : this.peerEnvLine();
+    if (kind === "dockerPeer") return this.dockerPeerCommand();
     return this.busy ? "" : this.generated()[kind];
   }
 
@@ -212,6 +216,7 @@ export class ErpApiInstallGuideComponent implements OnDestroy {
         checks: "คัดลอกคำสั่งตรวจแล้ว รันบนเครื่องหรือ container ที่ระบุ",
         peer: "คัดลอกคำสั่งตรวจ IP แล้ว วางใน Terminal เพื่อรับบรรทัด .env",
         peerEnv: "คัดลอกบรรทัดแล้ว วางใน .env ของ ERP",
+        dockerPeer: "คัดลอกคำสั่ง Docker แล้ว รันบนเครื่อง ERP",
       };
       this.feedback.set(message[kind]);
     } catch {

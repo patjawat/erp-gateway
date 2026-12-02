@@ -183,6 +183,8 @@ describe("copyable ERP API install scripts", () => {
     const envModified = statSync(join(root, ".env")).mtimeMs;
     const result = build(root);
     expect(result.errors).toEqual({});
+    expect(result.compose).toContain(join(root, "certs/gateway-client-ca.crt.pem") + ":/etc/erp-api/gateway-client-ca.crt.pem:ro");
+    expect(result.env).not.toContain("ERP_API_GATEWAY_CLIENT_CA_FILE");
     const first = run(result.script);
     expect(first.status, first.stderr).toBe(0);
     const privateRoot = join(root, "private");
@@ -289,7 +291,7 @@ describe("copyable ERP API install scripts", () => {
     expect(existsSync(join(root, "private"))).toBe(false);
     expect(existsSync(join(root, "erp-api.nginx.conf.example"))).toBe(false);
     expect(existsSync(join(root, "secrets/api/ca/gateway-client-ca.crt.pem"))).toBe(true);
-    expect(result.env).toContain("ERP_API_GATEWAY_CLIENT_CA_FILE=/etc/erp-api/ca/gateway-client-ca.crt.pem");
+    expect(result.env).not.toContain("ERP_API_GATEWAY_CLIENT_CA_FILE");
     expect(result.checks).toContain("docker compose --profile api config --quiet");
     expect(execution.stdout + execution.stderr).not.toContain("b".repeat(64));
   });

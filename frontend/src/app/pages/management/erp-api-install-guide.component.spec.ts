@@ -95,6 +95,28 @@ async function settle(fixture: Awaited<ReturnType<typeof render>>) {
 }
 
 describe("copyable ERP API installation guide", () => {
+  it("copies the exact Docker CIDR command for Nginx running on the ERP Docker host", async () => {
+    const api = mockApi();
+    const fixture = await render(false, false, api, "manual");
+    const element: HTMLElement = fixture.nativeElement;
+    const commandSelector = '[id$="-docker-cidr-command"]';
+    const command = String.raw`docker inspect -f '{{range .NetworkSettings.Networks}}{{if .Gateway}}{{printf "%s/32\n" .Gateway}}{{end}}{{end}}' demo`;
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+
+    expect(element.querySelector<HTMLTextAreaElement>(commandSelector)?.value).toBe(command);
+    const copyCommand = [...element.querySelectorAll("button")].find((control) => control.textContent?.trim() === "คัดลอกคำสั่ง Docker")!;
+    copyCommand.click();
+    await settle(fixture);
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(command);
+    expect(api.post).not.toHaveBeenCalled();
+
+    input(fixture, "role", "erp", true);
+    expect(element.querySelector(commandSelector)).toBeNull();
+    input(fixture, "deployment", "compose-api", true);
+    expect(element.querySelector(commandSelector)).toBeNull();
+  });
+
   it("offers manual private-file steps before any Gateway identity or hospital inputs are ready", async () => {
     const api = mockApi();
     const fixture = await render(false, false, api, "manual");
@@ -133,7 +155,6 @@ describe("copyable ERP API installation guide", () => {
     const api = mockApi();
     const fixture = await render(true, false, api);
     fillERP(fixture);
-    input(fixture, "erpCaPath", "/etc/erp-api/shared-gateway-ca.pem");
     input(fixture, "trustedProxyCidrs", "172.18.0.1/32,2001:db8::4/128");
     const shared = { ...fixture.componentInstance.draft() };
     fixture.componentInstance.selectMethod("manual");
@@ -380,7 +401,8 @@ describe("copyable ERP API installation guide", () => {
     input(fixture, "role", "erp", true);
     input(fixture, "deployment", "compose-api", true);
     expect(fixture.componentInstance.draft().role).toBe("combined");
-    expect(fixture.componentInstance.draft().erpCaPath).toBe("/etc/erp-api/ca/gateway-client-ca.crt.pem");
+    expect(fixture.nativeElement.querySelector('[id$="-erpCaPath"]')).toBeNull();
+    expect(fixture.componentInstance.generated().env).not.toContain("ERP_API_GATEWAY_CLIENT_CA_FILE");
     expect((fixture.nativeElement as HTMLElement).querySelector('[id$="-role"]')).toBeNull();
     expect(fixture.componentInstance.generated().script).toContain("/srv/erp/dansai/secrets/api/ca/gateway-client-ca.crt.pem");
     expect(fixture.componentInstance.generated().compose).not.toContain("proxy.env");
