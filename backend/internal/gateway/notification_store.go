@@ -12,14 +12,35 @@ import (
 )
 
 func (s *Store) migrateNotifications() error {
-	_, e := s.db.Exec(`CREATE TABLE IF NOT EXISTS notify_devices(installation TEXT PRIMARY KEY,hospital_id TEXT NOT NULL REFERENCES hospitals(id),user_id TEXT NOT NULL,session_hash TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,token BLOB NOT NULL,platform TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,updated_at INTEGER NOT NULL);
+	tx, e := s.db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	_, e = tx.Exec(`CREATE TABLE IF NOT EXISTS notify_devices(installation TEXT PRIMARY KEY,hospital_id TEXT NOT NULL REFERENCES hospitals(id),user_id TEXT NOT NULL,session_hash TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,token BLOB NOT NULL,platform TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,updated_at INTEGER NOT NULL,services TEXT NOT NULL DEFAULT 'leave,documents');
 CREATE INDEX IF NOT EXISTS notify_device_recipient ON notify_devices(hospital_id,user_id,enabled);
 CREATE TABLE IF NOT EXISTS notify_receipts(hospital_id TEXT NOT NULL,event_id TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(hospital_id,event_id));
 CREATE TABLE IF NOT EXISTS notify_jobs(id INTEGER PRIMARY KEY AUTOINCREMENT,hospital_id TEXT NOT NULL,event_id TEXT NOT NULL,installation TEXT NOT NULL,token_hash TEXT NOT NULL,payload TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',attempts INTEGER NOT NULL DEFAULT 0,available_at INTEGER NOT NULL,created_at INTEGER NOT NULL,UNIQUE(hospital_id,event_id,installation));
 CREATE INDEX IF NOT EXISTS notify_jobs_pending ON notify_jobs(available_at,id) WHERE status='pending';`)
-	return e
+	if e != nil {
+		return e
+	}
+	var hasServices int
+	if e = tx.QueryRow("SELECT COUNT(*) FROM pragma_table_info('notify_devices') WHERE name='services'").Scan(&hasServices); e != nil {
+		return e
+	}
+	if hasServices == 0 {
+		if _, e = tx.Exec("ALTER TABLE notify_devices ADD COLUMN services TEXT NOT NULL DEFAULT 'leave,documents'"); e != nil {
+			return e
+		}
+	}
+	return tx.Commit()
 }
 func (s *Store) registerNotificationDevice(ctx context.Context, h Hospital, sessionToken string, in contracts.NotificationDeviceInput) error {
+	services, validServices := contracts.NormalizeNotificationServices(in.Services)
+	if !validServices {
+		return errors.New("invalid notification services")
+	}
 	v, e := s.session(ctx, sessionToken)
 	if e != nil || v.hospitalID != h.ID || v.revoked || v.expires <= time.Now().Unix() {
 		return errors.New("invalid device session")
@@ -50,7 +71,7 @@ func (s *Store) registerNotificationDevice(ctx context.Context, h Hospital, sess
 	if e != nil {
 		return e
 	}
-	_, e = tx.ExecContext(ctx, `INSERT INTO notify_devices(installation,hospital_id,user_id,session_hash,token_hash,token,platform,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(installation) DO UPDATE SET hospital_id=excluded.hospital_id,user_id=excluded.user_id,session_hash=excluded.session_hash,token_hash=excluded.token_hash,token=excluded.token,platform=excluded.platform,enabled=1,updated_at=excluded.updated_at`, in.InstallationID, h.ID, user, tokenHash(sessionToken), tokenHash(in.FID), encrypted, in.Platform, time.Now().Unix())
+	_, e = tx.ExecContext(ctx, `INSERT INTO notify_devices(installation,hospital_id,user_id,session_hash,token_hash,token,platform,updated_at,services) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(installation) DO UPDATE SET hospital_id=excluded.hospital_id,user_id=excluded.user_id,session_hash=excluded.session_hash,token_hash=excluded.token_hash,token=excluded.token,platform=excluded.platform,enabled=1,updated_at=excluded.updated_at,services=excluded.services`, in.InstallationID, h.ID, user, tokenHash(sessionToken), tokenHash(in.FID), encrypted, in.Platform, time.Now().Unix(), services)
 	if e != nil {
 		return e
 	}
@@ -80,7 +101,7 @@ func (s *Store) ingestNotificationBatch(ctx context.Context, h Hospital, b contr
 		if e != nil {
 			return e
 		}
-		_, e = tx.ExecContext(ctx, `INSERT INTO notify_jobs(hospital_id,event_id,installation,token_hash,payload,available_at,created_at) SELECT ?,?,d.installation,d.token_hash,?,?,? FROM notify_devices d JOIN sessions s ON s.token_hash=d.session_hash WHERE d.hospital_id=? AND d.user_id=? AND d.enabled=1 AND s.revoked=0 AND s.expires_at>? AND d.updated_at>? ON CONFLICT DO NOTHING`, h.ID, item.ID, string(raw), now, now, h.ID, item.UserID, now, now-90*86400)
+		_, e = tx.ExecContext(ctx, `INSERT INTO notify_jobs(hospital_id,event_id,installation,token_hash,payload,available_at,created_at) SELECT ?,?,d.installation,d.token_hash,?,?,? FROM notify_devices d JOIN sessions s ON s.token_hash=d.session_hash WHERE d.hospital_id=? AND d.user_id=? AND d.enabled=1 AND s.revoked=0 AND s.expires_at>? AND d.updated_at>? AND instr(','||d.services||',',','||?||',')>0 ON CONFLICT DO NOTHING`, h.ID, item.ID, string(raw), now, now, h.ID, item.UserID, now, now-90*86400, item.Notification.Target.Service)
 		if e != nil {
 			return e
 		}
@@ -89,11 +110,11 @@ func (s *Store) ingestNotificationBatch(ctx context.Context, h Hospital, b contr
 }
 
 type notificationJob struct {
-	id                                                                       int64
-	hospital, event, installation, tokenHash, sessionHash, token, localToken string
-	payload                                                                  contracts.NotificationPushItem
-	attempts                                                                 int
-	created                                                                  int64
+	id                                                                                 int64
+	hospital, event, installation, tokenHash, sessionHash, token, localToken, services string
+	payload                                                                            contracts.NotificationPushItem
+	attempts                                                                           int
+	created                                                                            int64
 }
 
 func (s *Store) nextNotificationJobs(ctx context.Context) ([]notificationJob, error) {
@@ -120,7 +141,7 @@ func (s *Store) notificationJobToken(ctx context.Context, j *notificationJob) (b
 	var encrypted []byte
 	var localEncrypted []byte
 	var rawUser string
-	e := s.db.QueryRowContext(ctx, `SELECT d.token,d.session_hash,s.user_id,s.erp_token FROM notify_devices d JOIN sessions s ON s.token_hash=d.session_hash WHERE d.installation=? AND d.token_hash=? AND d.hospital_id=? AND d.user_id=? AND d.enabled=1 AND s.revoked=0 AND s.expires_at>? AND d.updated_at>?`, j.installation, j.tokenHash, j.hospital, j.payload.UserID, time.Now().Unix(), time.Now().Add(-90*24*time.Hour).Unix()).Scan(&encrypted, &j.sessionHash, &rawUser, &localEncrypted)
+	e := s.db.QueryRowContext(ctx, `SELECT d.token,d.session_hash,s.user_id,s.erp_token,d.services FROM notify_devices d JOIN sessions s ON s.token_hash=d.session_hash WHERE d.installation=? AND d.token_hash=? AND d.hospital_id=? AND d.user_id=? AND d.enabled=1 AND s.revoked=0 AND s.expires_at>? AND d.updated_at>?`, j.installation, j.tokenHash, j.hospital, j.payload.UserID, time.Now().Unix(), time.Now().Add(-90*24*time.Hour).Unix()).Scan(&encrypted, &j.sessionHash, &rawUser, &localEncrypted, &j.services)
 	if e == sql.ErrNoRows {
 		return false, nil
 	}
@@ -130,6 +151,11 @@ func (s *Store) notificationJobToken(ctx context.Context, j *notificationJob) (b
 	if identity(json.RawMessage(rawUser)) != j.payload.UserID {
 		return false, nil
 	}
+	services, validServices := contracts.NormalizeNotificationServices(j.services)
+	if !validServices || !contracts.NotificationServicesInclude(services, j.payload.Notification.Target.Service) {
+		return false, nil
+	}
+	j.services = services
 	j.localToken, e = s.decrypt("session:"+j.hospital+":"+j.sessionHash, localEncrypted)
 	if e != nil {
 		return false, e

@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +43,10 @@ func (s *Server) notificationHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if !contracts.ValidInstallationID(in.InstallationID) {
 			fail(w, 400, "INVALID_REQUEST", "รหัสอุปกรณ์ไม่ถูกต้อง")
+			return
+		}
+		if _, valid := contracts.NormalizeNotificationServices(in.Services); !valid {
+			fail(w, 400, "INVALID_REQUEST", "บริการแจ้งเตือนที่อุปกรณ์รองรับไม่ถูกต้อง")
 			return
 		}
 		centralToken := bearerPattern.FindStringSubmatch(r.Header.Get("Authorization"))[1]
@@ -281,7 +286,13 @@ func (s *Server) deliverNotification(ctx context.Context, j notificationJob) {
 	}
 	// Check the current Local recipient/target immediately before an external
 	// send. A deleted assignment, read alert or inactive account cancels the job.
-	resp, e := s.upstream(ctx, h, http.MethodGet, "/api/notification-outbox/"+j.event, j.localToken, nil)
+	deliveryPath := "/api/notification-outbox/" + j.event
+	// Legacy ERP versions reject delivery query parameters. Their default scope
+	// is unchanged, while newer installations explicitly negotiate new services.
+	if j.services != contracts.LegacyNotificationServices {
+		deliveryPath += "?services=" + url.QueryEscape(j.services)
+	}
+	resp, e := s.upstream(ctx, h, http.MethodGet, deliveryPath, j.localToken, nil)
 	if e != nil {
 		finish("pending", time.Minute)
 		return
@@ -297,15 +308,37 @@ func (s *Server) deliverNotification(ctx context.Context, j notificationJob) {
 		return
 	}
 	var current contracts.NotificationPushItem
-	if readEnvelope(resp, &current) != nil || current.UserID != j.payload.UserID || current.ID != j.event {
+	if readEnvelope(resp, &current) != nil || current.UserID != j.payload.UserID || current.ID != j.event || current.Notification.ID != current.ID || !contracts.ValidNotification(current.Notification) || current.UnreadCount < 0 {
 		finish("pending", time.Minute)
+		return
+	}
+	if !contracts.NotificationServicesInclude(j.services, current.Notification.Target.Service) {
+		finish("cancelled", 0)
 		return
 	}
 	if current.Notification.IsRead {
 		finish("cancelled", 0)
 		return
 	}
-	j.payload = current
+	// ERP revalidation can take time. An installation may have changed account
+	// or supported services while that request was in flight; never send using
+	// the old binding or badge scope after it returns.
+	latest := j
+	latest.payload = current
+	ok, e = store.notificationJobToken(ctx, &latest)
+	if e != nil {
+		finish("pending", time.Minute)
+		return
+	}
+	if !ok {
+		finish("cancelled", 0)
+		return
+	}
+	if latest.services != j.services {
+		finish("pending", 0)
+		return
+	}
+	j = latest
 	e = s.config.NotificationSender.Send(ctx, j.token, h.Code, j.payload, notificationJobKey(j))
 	if e == nil {
 		finish("accepted", 0)
