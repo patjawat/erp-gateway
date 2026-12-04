@@ -2,11 +2,14 @@ package gateway
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,7 +27,11 @@ func (s *Server) notificationDeviceCapabilities(w http.ResponseWriter, r *http.R
 		fail(w, 400, "INVALID_REQUEST", "คำขอไม่ถูกต้อง")
 		return
 	}
-	writeData(w, map[string]bool{"push_enabled": s.config.NotificationSender != nil})
+	writeData(w, map[string]bool{
+		"push_enabled":                    s.config.NotificationSender != nil,
+		"attendance_supported":            true,
+		"central_announcements_supported": true,
+	})
 }
 
 func (s *Server) notificationHTTP(w http.ResponseWriter, r *http.Request) {
@@ -82,7 +89,8 @@ func (s *Server) notificationHTTP(w http.ResponseWriter, r *http.Request) {
 		// Only authenticated identity is needed by the Gateway device protocol;
 		// do not couple FCM registration to the ERP business profile schema.
 		var profile struct {
-			ID json.RawMessage `json:"id"`
+			ID       json.RawMessage `json:"id"`
+			Employee json.RawMessage `json:"employee"`
 		}
 		if readEnvelope(resp, &profile) != nil {
 			upstreamUnavailable(w)
@@ -95,6 +103,15 @@ func (s *Server) notificationHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if !s.stillActive(w, r, h) {
 			return
+		}
+		var employee struct {
+			Name string `json:"fullname"`
+		}
+		if contracts.NotificationServicesInclude(in.Services, contracts.CentralAnnouncementService) && json.Unmarshal(profile.Employee, &employee) == nil {
+			in.ProfileName = strings.TrimSpace(employee.Name)
+			if len(in.ProfileName) > 500 || !validCentralText(in.ProfileName, false) {
+				in.ProfileName = ""
+			}
 		}
 		if e = s.config.Store.registerNotificationDevice(r.Context(), h, centralToken, in); e != nil {
 			unavailable(w)
@@ -159,6 +176,11 @@ func decodeNotificationInput(w http.ResponseWriter, r *http.Request, v any) bool
 		return false
 	}
 	return true
+}
+
+// Attendance receipts still confirm each recorded action after the inbox is read.
+func suppressReadNotificationPush(n contracts.Notification) bool {
+	return n.IsRead && n.Target.Service != contracts.AttendanceNotificationService
 }
 
 // RunNotificationWorker is called once per central Gateway process. The
@@ -284,13 +306,27 @@ func (s *Server) deliverNotification(ctx context.Context, j notificationJob) {
 		finish("cancelled", 0)
 		return
 	}
-	// Check the current Local recipient/target immediately before an external
-	// send. A deleted assignment, read alert or inactive account cancels the job.
+	if strings.HasPrefix(j.event, centralAnnouncementJobPrefix) {
+		expires, err := store.centralAnnouncementDeliveryExpiry(ctx, j)
+		if errors.Is(err, sql.ErrNoRows) {
+			finish("cancelled", 0)
+			return
+		}
+		if err != nil {
+			finish("pending", time.Minute)
+			return
+		}
+		j.payload.ExpiresAt = expires
+		s.sendNotification(ctx, h.Code, j, finish)
+		return
+	}
+	// Check the current Local recipient, target and read state before sending.
 	deliveryPath := "/api/notification-outbox/" + j.event
 	// Legacy ERP versions reject delivery query parameters. Their default scope
 	// is unchanged, while newer installations explicitly negotiate new services.
-	if j.services != contracts.LegacyNotificationServices {
-		deliveryPath += "?services=" + url.QueryEscape(j.services)
+	erpServices := removeNotificationService(j.services, contracts.CentralAnnouncementService)
+	if erpServices != contracts.LegacyNotificationServices {
+		deliveryPath += "?services=" + url.QueryEscape(erpServices)
 	}
 	resp, e := s.upstream(ctx, h, http.MethodGet, deliveryPath, j.localToken, nil)
 	if e != nil {
@@ -312,11 +348,11 @@ func (s *Server) deliverNotification(ctx context.Context, j notificationJob) {
 		finish("pending", time.Minute)
 		return
 	}
-	if !contracts.NotificationServicesInclude(j.services, current.Notification.Target.Service) {
+	if !contracts.NotificationServicesInclude(erpServices, current.Notification.Target.Service) {
 		finish("cancelled", 0)
 		return
 	}
-	if current.Notification.IsRead {
+	if suppressReadNotificationPush(current.Notification) {
 		finish("cancelled", 0)
 		return
 	}
@@ -338,16 +374,28 @@ func (s *Server) deliverNotification(ctx context.Context, j notificationJob) {
 		finish("pending", 0)
 		return
 	}
-	j = latest
-	e = s.config.NotificationSender.Send(ctx, j.token, h.Code, j.payload, notificationJobKey(j))
+	s.sendNotification(ctx, h.Code, latest, finish)
+}
+
+func removeNotificationService(services, omit string) string {
+	items := strings.Split(services, ",")
+	return strings.Join(slices.DeleteFunc(items, func(service string) bool { return service == omit }), ",")
+}
+
+func (s *Server) sendNotification(ctx context.Context, hospital string, j notificationJob, finish func(string, time.Duration)) {
+	e := s.config.NotificationSender.Send(ctx, j.token, hospital, j.payload, notificationJobKey(j))
 	if e == nil {
 		finish("accepted", 0)
 		return
 	}
+	if errors.Is(e, errCentralDeliveryExpired) {
+		finish("cancelled", 0)
+		return
+	}
 	if p, ok := e.(*PushError); ok {
-		log.Printf("notification_push_failed hospital=%s code=%s attempt=%d", h.Code, p.Code, j.attempts+1)
+		log.Printf("notification_push_failed hospital=%s code=%s attempt=%d", hospital, p.Code, j.attempts+1)
 		if p.InvalidToken {
-			_, _ = store.db.ExecContext(ctx, "UPDATE notify_devices SET enabled=0 WHERE installation=? AND token_hash=?", j.installation, j.tokenHash)
+			_, _ = s.config.Store.db.ExecContext(ctx, "UPDATE notify_devices SET enabled=0 WHERE installation=? AND token_hash=? AND session_hash=? AND hospital_id=? AND user_id=?", j.installation, j.tokenHash, j.sessionHash, j.hospital, j.payload.UserID)
 			finish("invalid_token", 0)
 			return
 		}

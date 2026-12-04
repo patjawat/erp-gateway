@@ -81,12 +81,24 @@ func (s *FCMSender) Send(ctx context.Context, token, hospital string, item contr
 		title = "มีงานแจ้งซ่อมใหม่"
 		text = "เปิดแอปเพื่อดูงานที่ส่งถึงแผนกของคุณ"
 	}
+	now := time.Now().Unix()
+	expiration := now + 86400
+	androidAlert := map[string]any{"channel_id": "hospital_erp_notifications", "sound": "default", "tag": "hospital_erp_unread_summary", "notification_count": item.UnreadCount}
+	aps := map[string]any{"sound": "default", "badge": item.UnreadCount}
+	if item.Notification.Target.Service == contracts.CentralAnnouncementService {
+		expiration = min(expiration, item.ExpiresAt)
+		if expiration <= now {
+			return errCentralDeliveryExpired
+		}
+		androidAlert = map[string]any{"channel_id": "hospital_erp_central_announcements", "sound": "default", "tag": "hospital_erp_central_" + item.ID}
+		aps = map[string]any{"sound": "default"}
+	}
 	message := map[string]any{"message": map[string]any{
 		"fid": token, "notification": map[string]string{"title": title, "body": text},
 		"data": map[string]string{"hospital_code": hospital, "notification_id": item.ID, "service": item.Notification.Target.Service, "target_id": item.Notification.Target.ID, "action": item.Notification.Target.Action},
 		// Match Mobile's local summary identity so launchers count one aggregate.
-		"android": map[string]any{"priority": "high", "ttl": "86400s", "notification": map[string]any{"channel_id": "hospital_erp_notifications", "sound": "default", "tag": "hospital_erp_unread_summary", "notification_count": item.UnreadCount}},
-		"apns":    map[string]any{"headers": map[string]string{"apns-push-type": "alert", "apns-priority": "10", "apns-collapse-id": collapse, "apns-expiration": strconv.FormatInt(time.Now().Add(24*time.Hour).Unix(), 10)}, "payload": map[string]any{"aps": map[string]any{"sound": "default", "badge": item.UnreadCount}}},
+		"android": map[string]any{"priority": "high", "ttl": strconv.FormatInt(expiration-now, 10) + "s", "notification": androidAlert},
+		"apns":    map[string]any{"headers": map[string]string{"apns-push-type": "alert", "apns-priority": "10", "apns-collapse-id": collapse, "apns-expiration": strconv.FormatInt(expiration, 10)}, "payload": map[string]any{"aps": aps}},
 	}}
 	body, _ := json.Marshal(message)
 	req, e := http.NewRequestWithContext(ctx, http.MethodPost, "https://fcm.googleapis.com/v1/projects/"+s.project+"/messages:send", bytes.NewReader(body))

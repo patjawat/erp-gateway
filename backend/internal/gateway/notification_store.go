@@ -17,11 +17,12 @@ func (s *Store) migrateNotifications() error {
 		return e
 	}
 	defer tx.Rollback()
-	_, e = tx.Exec(`CREATE TABLE IF NOT EXISTS notify_devices(installation TEXT PRIMARY KEY,hospital_id TEXT NOT NULL REFERENCES hospitals(id),user_id TEXT NOT NULL,session_hash TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,token BLOB NOT NULL,platform TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,updated_at INTEGER NOT NULL,services TEXT NOT NULL DEFAULT 'leave,documents');
+	_, e = tx.Exec(`CREATE TABLE IF NOT EXISTS notify_devices(installation TEXT PRIMARY KEY,hospital_id TEXT NOT NULL REFERENCES hospitals(id),user_id TEXT NOT NULL,session_hash TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,token BLOB NOT NULL,platform TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,updated_at INTEGER NOT NULL,services TEXT NOT NULL DEFAULT 'leave,documents',display_name TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS notify_device_recipient ON notify_devices(hospital_id,user_id,enabled);
 CREATE TABLE IF NOT EXISTS notify_receipts(hospital_id TEXT NOT NULL,event_id TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(hospital_id,event_id));
 CREATE TABLE IF NOT EXISTS notify_jobs(id INTEGER PRIMARY KEY AUTOINCREMENT,hospital_id TEXT NOT NULL,event_id TEXT NOT NULL,installation TEXT NOT NULL,token_hash TEXT NOT NULL,payload TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',attempts INTEGER NOT NULL DEFAULT 0,available_at INTEGER NOT NULL,created_at INTEGER NOT NULL,UNIQUE(hospital_id,event_id,installation));
-CREATE INDEX IF NOT EXISTS notify_jobs_pending ON notify_jobs(available_at,id) WHERE status='pending';`)
+CREATE INDEX IF NOT EXISTS notify_jobs_pending ON notify_jobs(available_at,id) WHERE status='pending';
+CREATE INDEX IF NOT EXISTS notify_jobs_event_status ON notify_jobs(event_id,status);`)
 	if e != nil {
 		return e
 	}
@@ -33,6 +34,18 @@ CREATE INDEX IF NOT EXISTS notify_jobs_pending ON notify_jobs(available_at,id) W
 		if _, e = tx.Exec("ALTER TABLE notify_devices ADD COLUMN services TEXT NOT NULL DEFAULT 'leave,documents'"); e != nil {
 			return e
 		}
+	}
+	var hasDisplayName int
+	if e = tx.QueryRow("SELECT COUNT(*) FROM pragma_table_info('notify_devices') WHERE name='display_name'").Scan(&hasDisplayName); e != nil {
+		return e
+	}
+	if hasDisplayName == 0 {
+		if _, e = tx.Exec("ALTER TABLE notify_devices ADD COLUMN display_name TEXT NOT NULL DEFAULT ''"); e != nil {
+			return e
+		}
+	}
+	if e = migrateCentralAnnouncements(tx); e != nil {
+		return e
 	}
 	return tx.Commit()
 }
@@ -71,7 +84,7 @@ func (s *Store) registerNotificationDevice(ctx context.Context, h Hospital, sess
 	if e != nil {
 		return e
 	}
-	_, e = tx.ExecContext(ctx, `INSERT INTO notify_devices(installation,hospital_id,user_id,session_hash,token_hash,token,platform,updated_at,services) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(installation) DO UPDATE SET hospital_id=excluded.hospital_id,user_id=excluded.user_id,session_hash=excluded.session_hash,token_hash=excluded.token_hash,token=excluded.token,platform=excluded.platform,enabled=1,updated_at=excluded.updated_at,services=excluded.services`, in.InstallationID, h.ID, user, tokenHash(sessionToken), tokenHash(in.FID), encrypted, in.Platform, time.Now().Unix(), services)
+	_, e = tx.ExecContext(ctx, `INSERT INTO notify_devices(installation,hospital_id,user_id,session_hash,token_hash,token,platform,updated_at,services,display_name) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(installation) DO UPDATE SET hospital_id=excluded.hospital_id,user_id=excluded.user_id,session_hash=excluded.session_hash,token_hash=excluded.token_hash,token=excluded.token,platform=excluded.platform,enabled=1,updated_at=excluded.updated_at,services=excluded.services,display_name=excluded.display_name`, in.InstallationID, h.ID, user, tokenHash(sessionToken), tokenHash(in.FID), encrypted, in.Platform, time.Now().Unix(), services, in.ProfileName)
 	if e != nil {
 		return e
 	}
@@ -94,7 +107,7 @@ func (s *Store) ingestNotificationBatch(ctx context.Context, h Hospital, b contr
 			return e
 		}
 		n, _ := r.RowsAffected()
-		if n == 0 || item.Notification.IsRead {
+		if n == 0 || suppressReadNotificationPush(item.Notification) {
 			continue
 		}
 		raw, e := json.Marshal(item)
@@ -112,9 +125,15 @@ func (s *Store) ingestNotificationBatch(ctx context.Context, h Hospital, b contr
 type notificationJob struct {
 	id                                                                                 int64
 	hospital, event, installation, tokenHash, sessionHash, token, localToken, services string
+	originalSessionHash                                                                string
 	payload                                                                            contracts.NotificationPushItem
 	attempts                                                                           int
 	created                                                                            int64
+}
+
+type notificationJobPayload struct {
+	contracts.NotificationPushItem
+	OriginalSessionHash string `json:"original_session_hash,omitempty"`
 }
 
 func (s *Store) nextNotificationJobs(ctx context.Context) ([]notificationJob, error) {
@@ -130,9 +149,12 @@ func (s *Store) nextNotificationJobs(ctx context.Context) ([]notificationJob, er
 		if e = rows.Scan(&j.id, &j.hospital, &j.event, &j.installation, &j.tokenHash, &raw, &j.attempts, &j.created); e != nil {
 			return nil, e
 		}
-		if e = json.Unmarshal([]byte(raw), &j.payload); e != nil {
+		var payload notificationJobPayload
+		if e = json.Unmarshal([]byte(raw), &payload); e != nil {
 			return nil, e
 		}
+		j.payload = payload.NotificationPushItem
+		j.originalSessionHash = payload.OriginalSessionHash
 		jobs = append(jobs, j)
 	}
 	return jobs, rows.Err()
@@ -189,7 +211,7 @@ func validPushBatch(b contracts.NotificationPushBatch) bool {
 	}
 	seen := map[string]bool{}
 	for _, v := range b.Items {
-		if !contracts.ValidNotificationID(v.ID) || !contracts.ValidNotificationID(v.UserID) || v.Notification.ID != v.ID || !contracts.ValidNotification(v.Notification) || v.UnreadCount < 0 || seen[v.ID] {
+		if !contracts.ValidNotificationID(v.ID) || !contracts.ValidNotificationID(v.UserID) || v.Notification.ID != v.ID || !contracts.ValidNotification(v.Notification) || v.Notification.Target.Service == contracts.CentralAnnouncementService || v.UnreadCount < 0 || seen[v.ID] {
 			return false
 		}
 		seen[v.ID] = true

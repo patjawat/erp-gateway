@@ -149,6 +149,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/notification-devices/register", s.notificationHTTP)
 	mux.HandleFunc("POST /api/notification-devices/remove", s.notificationHTTP)
 	mux.HandleFunc("GET /api/notification-devices/capabilities", s.notificationDeviceCapabilities)
+	mux.HandleFunc("GET /api/central-announcements/{id}", s.centralAnnouncementDetail)
 	mux.HandleFunc("POST /admin/api/login", s.adminLogin)
 	mux.HandleFunc("GET /admin/api/session", s.adminSession)
 	mux.HandleFunc("POST /admin/api/logout", s.adminLogout)
@@ -163,6 +164,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/api/hospitals/{id}/{action}", s.adminAction)
 	mux.HandleFunc("GET /admin/api/audit", s.adminAudit)
 	mux.HandleFunc("GET /admin/api/dashboard", s.adminDashboard)
+	mux.HandleFunc("GET /admin/api/central-announcements", s.adminCentralAnnouncements)
+	mux.HandleFunc("POST /admin/api/central-announcements", s.adminPublishCentralAnnouncement)
+	mux.HandleFunc("GET /admin/api/central-announcements/recipients", s.adminCentralAnnouncementRecipients)
 	mux.HandleFunc("POST /admin/api/usage/refresh", s.adminUsageRefresh)
 	mux.HandleFunc("GET /admin/api/settings", s.adminSettings)
 	mux.HandleFunc("PUT /admin/api/settings", s.adminApplySettings)
@@ -394,6 +398,9 @@ func (s *Server) hospitalRequest(ctx context.Context, h Hospital, base *url.URL,
 	}
 	req.Header.Set("X-Gateway-Key", key)
 	req.Header.Set("Accept", "application/json")
+	if method == http.MethodGet && path == "/api/notification-outbox" {
+		req.Header.Set("X-ERP-Notification-Services", contracts.AttendanceNotificationService)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

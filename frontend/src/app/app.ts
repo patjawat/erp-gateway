@@ -12,6 +12,7 @@ import {
   LucideHistory,
   LucideSettings2,
   LucideDatabaseBackup,
+  LucideMegaphone,
 } from "@lucide/angular";
 import { GatewayApi } from "./core/api.service";
 @Component({
@@ -32,6 +33,7 @@ import { GatewayApi } from "./core/api.service";
     LucideHistory,
     LucideSettings2,
     LucideDatabaseBackup,
+    LucideMegaphone,
   ],
   templateUrl: "./app.html",
 })

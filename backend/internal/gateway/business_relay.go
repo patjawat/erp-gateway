@@ -35,7 +35,7 @@ func (s *Server) relayBusiness(w http.ResponseWriter, r *http.Request) bool {
 	{
 		first := strings.ToLower(strings.SplitN(strings.TrimPrefix(r.URL.Path, "/api/"), "/", 2)[0])
 		switch first {
-		case "auth", "hospitals", "notification-devices":
+		case "auth", "hospitals", "notification-devices", "central-announcements":
 			// These namespaces terminate at Gateway, including unknown operations.
 			return false
 		case "status", "version", "management", "notification-outbox", "internal", "admin", "gateway", "updater", "healthz":

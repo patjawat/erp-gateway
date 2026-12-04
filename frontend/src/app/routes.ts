@@ -18,6 +18,13 @@ export const routes: Routes = [
     data: { usage: true },
   },
   {
+    path: "announcements",
+    loadComponent: () =>
+      import("./pages/announcements/announcements.page").then(
+        (m) => m.AnnouncementsPage,
+      ),
+  },
+  {
     path: "certificates",
     loadComponent: () =>
       import("./pages/management/certificates.page").then(

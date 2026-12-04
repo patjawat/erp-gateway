@@ -1,6 +1,6 @@
 import { signal } from "@angular/core";
 import { GatewayApi } from "./api.service";
-export class PagedList<T extends { id: string | number }> {
+export class PagedList<T extends object> {
   readonly items = signal<T[]>([]);
   readonly total = signal(0);
   readonly loading = signal(false);
@@ -14,15 +14,25 @@ export class PagedList<T extends { id: string | number }> {
     private api: GatewayApi,
     private path: string,
     private collectionKey: string,
+    private identify: (row: T) => string | number = (row) => {
+      const id = (row as { id?: unknown }).id;
+      if (typeof id === "string" || typeof id === "number") return id;
+      throw new Error("รูปแบบรายการไม่ถูกต้อง กรุณาลองใหม่");
+    },
   ) {}
-  async reset(params: Record<string, string | number> = {}): Promise<void> {
+  clear(): void {
     this.version++;
-    this.params = { ...params };
     this.cursor = null;
     this.items.set([]);
     this.total.set(0);
-    this.hasMore.set(true);
+    this.hasMore.set(false);
     this.loading.set(false);
+    this.error.set("");
+  }
+  async reset(params: Record<string, string | number> = {}): Promise<void> {
+    this.clear();
+    this.params = { ...params };
+    this.hasMore.set(true);
     await this.more();
   }
   async more(): Promise<void> {
@@ -40,8 +50,8 @@ export class PagedList<T extends { id: string | number }> {
       const incoming = data[this.collectionKey];
       if (!Array.isArray(incoming))
         throw new Error("รูปแบบรายการไม่ถูกต้อง กรุณาลองใหม่");
-      const rows = new Map(this.items().map((row) => [row.id, row]));
-      for (const row of incoming as T[]) rows.set(row.id, row);
+      const rows = new Map(this.items().map((row) => [this.identify(row), row]));
+      for (const row of incoming as T[]) rows.set(this.identify(row), row);
       this.items.set([...rows.values()]);
       this.total.set(typeof data["total"] === "number" ? data["total"] : 0);
       this.cursor =

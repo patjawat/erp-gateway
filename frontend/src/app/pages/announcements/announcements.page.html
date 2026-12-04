@@ -1,0 +1,172 @@
+<div class="page-heading">
+  <div>
+    <h1>ประกาศ</h1>
+    <p class="page-subtitle">แจ้งข่าวสารและการปรับปรุงระบบผ่านแอป ERP Mobile</p>
+  </div>
+  <button type="button" class="button button-primary" data-modal-return (click)="open()">
+    <svg lucidePlus aria-hidden="true"></svg>สร้างประกาศ
+  </button>
+</div>
+
+@if (published(); as result) {
+  <div class="notice notice-success" role="status">
+    <strong>เผยแพร่ประกาศแล้ว</strong>
+    <p>
+      ผู้รับ {{ formatCount(result.recipient_count) }} บัญชี
+      · เข้าคิวแจ้งเตือน {{ formatCount(result.device_count) }} อุปกรณ์
+    </p>
+  </div>
+} @else if (outcomeUnknown() && !composing()) {
+  <p class="notice notice-warning" role="status">
+    ผลการเผยแพร่ครั้งก่อนยังไม่ยืนยัน ตรวจประวัติประกาศก่อนสร้างประกาศใหม่
+  </p>
+}
+
+<section class="panel" aria-labelledby="announcement-history">
+  <h2 id="announcement-history">ประวัติประกาศ</h2>
+  @if (list.error()) {
+    <p class="notice notice-error" role="alert">{{ list.error() }}</p>
+  } @else if (list.loading() && !list.items().length) {
+    <p class="muted" role="status">กำลังโหลดประกาศ</p>
+  } @else if (!list.items().length) {
+    <p class="muted">ยังไม่มีประกาศที่เผยแพร่</p>
+  }
+
+  @if (list.items().length) {
+    <ul class="announcements">
+      @for (item of list.items(); track item.id) {
+        <li>
+          <details>
+            <summary>
+              <span>
+                <strong>{{ item.title }}</strong>
+                <span class="announcement-meta muted">{{ historyAudience(item) }}</span>
+              </span>
+              <span class="announcement-meta muted">{{ publishedAt(item.created_at) }}</span>
+            </summary>
+            <div class="announcement-detail">
+              <p class="announcement-text">{{ item.message }}</p>
+              <p class="muted">
+                ผู้รับ {{ formatCount(item.recipient_count) }} บัญชี
+                · {{ formatCount(item.device_count) }} อุปกรณ์
+              </p>
+              @if (deliveryStatus(item); as statuses) {
+                @if (statuses.length) {
+                  <ul class="delivery-status muted" aria-label="สถานะการส่ง Push">
+                    @for (status of statuses; track status.label) {
+                      <li>{{ status.label }} {{ formatCount(status.count) }}</li>
+                    }
+                  </ul>
+                }
+              }
+            </div>
+          </details>
+        </li>
+      }
+    </ul>
+  }
+  @if (list.hasMore()) {
+    @if (!list.error() && list.items().length) {
+      <div gwLoadMore (loadMore)="list.more()" aria-hidden="true"></div>
+    }
+    <button type="button" class="button list-more" [disabled]="list.loading()" (click)="list.more()">
+      {{ list.loading() ? 'กำลังโหลด' : list.error() ? 'ลองใหม่' : 'โหลดประกาศเพิ่ม' }}
+    </button>
+  }
+</section>
+
+@if (composing()) {
+  <gw-modal #composer title="สร้างประกาศ" [dirty]="dirty" [busy]="publishing()" (closed)="close()">
+    <form (ngSubmit)="publish()">
+      <fieldset class="composer-fields" [disabled]="publishing() || outcomeUnknown()">
+        <label class="field">
+          หัวเรื่อง
+          <input name="title" type="text" [(ngModel)]="title" />
+        </label>
+        <label class="field">
+          ข้อความ
+          <textarea name="message" rows="5" [(ngModel)]="message"></textarea>
+        </label>
+
+        <fieldset class="audience">
+          <legend>ส่งถึง</legend>
+          <label class="audience-option">
+            <input type="radio" name="audience" value="all" [checked]="audience === 'all'"
+              (change)="changeAudience('all')" />
+            <span>ผู้ใช้ที่เข้าสู่ระบบทั้งหมด</span>
+          </label>
+          <label class="audience-option">
+            <input type="radio" name="audience" value="user" [checked]="audience === 'user'"
+              (change)="changeAudience('user')" />
+            <span>ผู้ใช้รายบุคคล</span>
+          </label>
+        </fieldset>
+
+        @if (audience === 'user') {
+          <label class="field">
+            ค้นหาผู้รับ
+            <input type="search" name="recipient-search" placeholder="ชื่อ บัญชี หรือหน่วยงาน"
+              [ngModel]="query" (ngModelChange)="searchChanged($event)" />
+          </label>
+          @if (recipients.error()) {
+            <p class="notice notice-error" role="alert">{{ recipients.error() }}</p>
+          } @else if (searching() || (recipients.loading() && !recipients.items().length)) {
+            <p class="muted" role="status">กำลังค้นหาผู้รับ</p>
+          } @else if (!recipients.items().length) {
+            <p class="muted">ไม่พบบัญชีที่อยู่ในกลุ่มผู้รับ</p>
+          }
+          @if (recipients.items().length) {
+            <fieldset class="recipient-list">
+              <legend>ผลการค้นหา</legend>
+              @for (person of recipients.items(); track recipientKey(person)) {
+                <label class="recipient">
+                  <input type="radio" name="announcement-recipient" [checked]="matchesSelection(person)"
+                    (change)="choose(person)" />
+                  <span>
+                    <strong>{{ recipientName(person) }}</strong>
+                    <span class="announcement-meta muted">{{ person.hospital_name }} · {{ person.hospital_code }}</span>
+                  </span>
+                  <span class="announcement-meta muted">{{ formatCount(person.device_count) }} อุปกรณ์</span>
+                </label>
+              }
+            </fieldset>
+          }
+          @if (recipients.hasMore()) {
+            @if (!recipients.error() && recipients.items().length) {
+              <div gwLoadMore (loadMore)="recipients.more()" aria-hidden="true"></div>
+            }
+            <button type="button" class="button" [disabled]="recipients.loading()" (click)="recipients.more()">
+              {{ recipients.loading() ? 'กำลังโหลด' : recipients.error() ? 'ลองใหม่' : 'โหลดผู้รับเพิ่ม' }}
+            </button>
+          }
+        }
+      </fieldset>
+
+      <div class="modal-actions announcement-actions">
+        @if (validation() || error()) {
+          <p class="notice notice-error" role="alert">{{ validation() || error() }}</p>
+        }
+        @if (audience) {
+          <p class="chosen-audience" aria-live="polite">
+            @if (audience === 'all') {
+              <strong>ส่งถึงผู้ใช้ที่เข้าสู่ระบบทั้งหมด</strong>
+            } @else if (selected; as person) {
+              <strong>ส่งถึง {{ recipientName(person) }}</strong>
+              <span class="muted">{{ person.hospital_name }} · {{ person.hospital_code }}</span>
+            } @else {
+              เลือกบัญชีผู้รับ
+            }
+          </p>
+        }
+        <div class="row publish-buttons">
+          <button type="button" class="button" [disabled]="publishing()" (click)="composer.requestClose()">
+            ยกเลิก
+          </button>
+          <button type="submit" class="button button-primary" [disabled]="publishing()">
+            {{ publishing() ? 'กำลังดำเนินการ' : outcomeUnknown() ? 'ตรวจผลคำขอเดิม' : 'เผยแพร่ประกาศ' }}
+          </button>
+        </div>
+      </div>
+    </form>
+  </gw-modal>
+}
